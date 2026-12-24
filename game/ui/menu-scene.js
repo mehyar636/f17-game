@@ -3,7 +3,7 @@ import { generateTextures } from '../match/textures.js';
 import { sfx } from '../match/sfx.js';
 import { TIERS, teamsOf } from '../data/teams.js';
 import { ensureCareer, nextFixture, position, ROUNDS, seasonOver } from '../career/league.js';
-import { preloadArt, backdrop, button, crest, goTo, heroPortrait, hex, pressable, topBar } from './widgets.js';
+import { backdrop, button, crest, goTo, heroPortrait, hex, pressable, topBar } from './widgets.js';
 import { stage } from './stage3d.js';
 
 const ord = (n) => n + (['th', 'st', 'nd', 'rd'][n % 10 > 3 || (n % 100 > 10 && n % 100 < 14) ? 0 : n % 10]);
@@ -12,7 +12,6 @@ const ord = (n) => n + (['th', 'st', 'nd', 'rd'][n % 10 > 3 || (n % 100 > 10 && 
 export class MenuScene extends Phaser.Scene {
   constructor() { super('Menu'); }
 
-  preload() { preloadArt(this); }
 
   create() {
     const gs = GameState.data;
@@ -25,23 +24,20 @@ export class MenuScene extends Phaser.Scene {
     const { width: W, height: H } = this.scale;
     this.leaving = false; this.input.enabled = true;
     this.cameras.main.fadeIn(140, 5, 8, 16);
-    const bd = backdrop(this);
+    backdrop(this);
     topBar(this, 'F17 PRO ACADEMY', `${tier.name}   ·   SEASON ${career.season}`, gs.coins || 0);
 
     // ── Hero: 3D character with a card-style stat column ──────────────────
     const HX = 318, FEET = 652, HH = 520;
-    const shade = this.add.graphics();
-    shade.fillGradientStyle(0x050810, 0x050810, 0x050810, 0x050810, 0.85, 0, 0.85, 0); shade.fillRect(0, 80, 230, H - 80);
     const portrait = heroPortrait(this, HX, 400, 1.55);
     stage.show(this, { x: HX, y: FEET, h: HH, yaw: 0.25 }).then((ok) => {
       if (!ok || !this.sys.isActive()) return;
       portrait.setVisible(false);
-      if (bd.img) this.tweens.add({ targets: bd.img, alpha: 0, duration: 260 });
     });
     this.add.zone(HX, 380, 250, 520).setInteractive({ useHandCursor: true }).on('pointerdown', () => { sfx.ensure(); sfx.click(); stage.spin(); stage.cheer(); });
 
     this.add.text(40, 96, String(gs.rating), { fontFamily: FONT, fontSize: '84px', color: '#fde047', stroke: '#000', strokeThickness: 6 });
-    this.add.text(46, 190, 'OVR  ·  FORWARD', { fontFamily: FONT_R, fontSize: '11px', color: 'rgba(255,255,255,0.85)', letterSpacing: 3 });
+    this.add.text(46, 190, 'OVR  ·  FORWARD', { fontFamily: FONT_R, fontSize: '13px', color: 'rgba(255,255,255,0.9)', letterSpacing: 2 });
     const st = gs.stats, bars = [['PAC', st.speed, 0x22c55e], ['SHO', st.shooting, 0xef4444], ['DRI', st.dribbling, 0x38bdf8], ['PAS', st.passing, 0xfacc15], ['DEF', st.defending, 0xc084fc], ['PHY', st.stamina, 0xfb923c]];
     const bg = this.add.graphics();
     bars.forEach(([lbl, v, col], i) => {
@@ -62,10 +58,10 @@ export class MenuScene extends Phaser.Scene {
     const nx = 506, ny = 92, nw = W - nx - 36, nh = 322;
     const band = this.add.graphics();
     band.fillStyle(0x000000, 0.4); band.fillRoundedRect(nx + 3, ny + 7, nw, nh, 18);
-    band.fillGradientStyle(0x14532d, 0x0b1220, 0x0b3d1f, 0x0b1220, 0.96, 0.96, 0.96, 0.96); band.fillRoundedRect(nx, ny, nw, nh, 18);
+    band.fillStyle(0x0d3b22, 0.97); band.fillRoundedRect(nx, ny, nw, nh, 18);
     for (let i = 0; i < 9; i++) { band.fillStyle(0xffffff, i % 2 ? 0.035 : 0); band.fillRect(nx + 20 + i * ((nw - 40) / 9), ny + 46, (nw - 40) / 9, nh - 46); }
     band.fillStyle(0x000000, 0.4); band.fillRoundedRect(nx, ny, nw, 46, { tl: 18, tr: 18, bl: 0, br: 0 });
-    band.fillStyle(0xfacc15); band.fillRoundedRect(nx, ny, nw, 5, { tl: 18, tr: 18, bl: 0, br: 0 });
+    band.fillStyle(0xfacc15); band.fillRoundedRect(nx + 18, ny - 1, nw - 36, 4, 2);
     band.lineStyle(1.5, 0xffffff, 0.16); band.strokeRoundedRect(nx, ny, nw, nh, 18);
     const over = seasonOver(career);
     this.add.text(nx + 24, ny + 25, over ? 'SEASON COMPLETE' : 'NEXT MATCH', { fontFamily: FONT, fontSize: '20px', color: '#fde047' }).setOrigin(0, 0.5);
@@ -94,7 +90,7 @@ export class MenuScene extends Phaser.Scene {
     const cards = [
       { t: 'CAREER', s: 'League table · Ladder', big: ord(position(career)).toUpperCase(), small: `${tier.short} LEAGUE`, col: 0x2563eb, to: 'Career' },
       { t: 'TRAINING', s: '3 drills · Coach F17', big: `${drillStars}/9`, small: 'STARS EARNED', col: 0x9333ea, to: 'Training' },
-      { t: 'RECORD', s: `${gs.goals} goals · ${(gs.trophies || []).length} trophies`, big: `${gs.wins}-${gs.draws}-${gs.losses}`, small: 'WON · DRAWN · LOST', col: 0x0f766e, to: null },
+      { t: 'RECORD', s: `${gs.goals} ${gs.goals === 1 ? "goal" : "goals"} · ${(gs.trophies || []).length} ${(gs.trophies || []).length === 1 ? "trophy" : "trophies"}`, big: `${gs.wins}-${gs.draws}-${gs.losses}`, small: 'WON · DRAWN · LOST', col: 0x0f766e, to: null },
     ];
     cards.forEach((c, i) => {
       const x = nx + i * (mw + 18);
@@ -105,7 +101,7 @@ export class MenuScene extends Phaser.Scene {
         g.fillStyle(0x0b1220, 0.96); g.fillRoundedRect(-mw / 2, -mh / 2, mw, mh, 16);
         g.fillStyle(c.col, hover ? 0.5 : 0.3); g.fillRoundedRect(-mw / 2, -mh / 2, mw, mh, 16);
         g.fillStyle(0x000000, 0.28); g.fillRoundedRect(-mw / 2, 0, mw, mh / 2, { tl: 0, tr: 0, bl: 16, br: 16 });
-        g.fillStyle(c.col); g.fillRoundedRect(-mw / 2, -mh / 2, mw, 6, { tl: 16, tr: 16, bl: 0, br: 0 });
+        g.fillStyle(c.col); g.fillRoundedRect(-mw / 2 + 16, -mh / 2 - 1, mw - 32, 4, 2);
         g.lineStyle(2, hover ? 0xfacc15 : 0xffffff, hover ? 0.95 : 0.14); g.strokeRoundedRect(-mw / 2, -mh / 2, mw, mh, 16);
       };
       draw(false);

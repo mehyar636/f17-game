@@ -3,6 +3,7 @@
 // charging, power, score[], cameras, events; optional: props3d[], cam3d(), loop3d(p), goalTeam.
 import { BOX_H, BOX_W, CIRCLE_R, CX, CY, GOAL_D, GOAL_W, PEN_SPOT, PITCH_H, PITCH_W, POWERUPS, SIX_H, SIX_W, TEAM } from './config.js';
 import { Figure, HERO_LOOK, PLAYER_H, THREE, ballMaterial, canvasTex, labelSprite, loadModel, sharedRenderer, specFor } from '../gfx/figure.js';
+import { buildCrowd } from '../gfx/crowd.js';
 
 const S = 1 / 20;                          // world px → 3D units (pitch = 100 × 65)
 const PW = PITCH_W * S, PH = PITCH_H * S;
@@ -10,6 +11,7 @@ const BALL_R3 = 0.36;
 const X = (x) => (x - CX) * S, Z = (y) => (y - CY) * S;
 const css = (c) => '#' + c.toString(16).padStart(6, '0');
 const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const FRUSTUM = new THREE.Frustum(), MAT = new THREE.Matrix4(), BALL = new THREE.Sphere(new THREE.Vector3(), 6);
 
 export class View3D {
   constructor(host, opts = {}) {
@@ -22,13 +24,14 @@ export class View3D {
     this.sky = this.day ? 0x9ccdf0 : 0x070b16;
     sc.background = new THREE.Color(this.sky);
     sc.fog = new THREE.Fog(this.day ? 0xb9dcf2 : 0x0a1020, 150, 460);
-    this.cam = new THREE.PerspectiveCamera(30, 16 / 9, 1, 900);
+    this.renderer.toneMappingExposure = this.day ? 0.9 : 1.0;
+    this.cam = new THREE.PerspectiveCamera(28, 16 / 9, 1, 900);
     this.camPos = V(-46, 42, 84); this.camAim = V(0, 0, 0);
     this.buildLights(); this.buildPitch(); this.buildGoals(); this.buildStadium(); this.buildBall(); this.buildFx();
     this.onResize = () => this.resize();
     window.addEventListener('resize', this.onResize); this.resize();
     this.canvas.style.display = 'block';
-    this.loaded = loadModel().then((gltf) => { if (this.dead) return; this.gltf = gltf; this.ready = true; this.syncPlayers(); host.events.emit('view3d-ready'); });
+    this.loaded = loadModel().then((gltf) => { if (this.dead) return; this.gltf = gltf; this.ready = true; host.events.emit('view3d-ready'); });
   }
 
   keep(t) { this.tex.push(t); return t; }
@@ -37,44 +40,56 @@ export class View3D {
     const w = window.innerWidth, h = window.innerHeight, r = this.renderer;
     r.setSize(w, h, false); r.setViewport(0, 0, w, h); r.setScissorTest(false);
     this.cam.aspect = w / h;
-    this.cam.fov = w / h < 1.3 ? 44 : 30;     // keep roughly the same amount of pitch in view on tall screens
+    this.cam.fov = w / h < 1.3 ? 44 : 28;     // keep roughly the same amount of pitch in view on tall screens
     this.cam.updateProjectionMatrix();
   }
 
   // ─── World ────────────────────────────────────────────────────────────────
   buildLights() {
     const sc = this.scene;
-    sc.add(new THREE.HemisphereLight(this.day ? 0xffffff : 0xc4d6ff, this.day ? 0x4c7a3a : 0x1d3b24, this.day ? 1.2 : 0.9));
-    const sun = this.sun = new THREE.DirectionalLight(this.day ? 0xfff1cf : 0xffffff, this.day ? 2.3 : 1.7);
-    sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
-    const c = sun.shadow.camera; c.left = -36; c.right = 36; c.top = 30; c.bottom = -30; c.near = 10; c.far = 240;
-    sun.shadow.bias = -0.0006; sun.shadow.radius = 3;
+    sc.add(new THREE.HemisphereLight(this.day ? 0xdcecff : 0xb9ccff, this.day ? 0x6d8a4c : 0x24402c, this.day ? 1.25 : 1.05));
+    const sun = this.sun = new THREE.DirectionalLight(this.day ? 0xffedc9 : 0xf4f7ff, this.day ? 2.7 : 2.1);
+    sun.castShadow = true; sun.shadow.mapSize.set(1536, 1536);
+    const c = sun.shadow.camera; c.left = -34; c.right = 34; c.top = 26; c.bottom = -26; c.near = 10; c.far = 200;
+    sun.shadow.bias = -0.0008; sun.shadow.normalBias = 0.02;
     sc.add(sun, sun.target);
-    const fill = new THREE.DirectionalLight(this.day ? 0xcfe4ff : 0xdfe9ff, this.day ? 0.5 : 0.95); fill.position.set(-60, 70, 70); sc.add(fill);
-    if (!this.day) { const back = new THREE.DirectionalLight(0xbfd0ff, 0.7); back.position.set(70, 60, -80); sc.add(back); }
+    const back = new THREE.DirectionalLight(this.day ? 0xcfe4ff : 0xbfd0ff, this.day ? 0.7 : 1.1); back.position.set(50, 45, -70); sc.add(back);   // rim: lifts players off the grass
   }
 
   buildPitch() {
     const run = this.run = 9, W = PW + run * 2, H = PH + run * 2, k = 20, sc = this.scene;
-    // turf: real grass photo (mown in squares), tiled; flat green until it loads
-    const turfMat = new THREE.MeshStandardMaterial({ color: 0x3f9a45, roughness: 0.96 });
+    // turf: mown in straight stripes, with grass blades that stay sharp up close and fade out with distance
+    const blades = this.keep(canvasTex(512, 512, (g, w) => {
+      g.fillStyle = '#808080'; g.fillRect(0, 0, w, w); g.lineCap = 'round';
+      for (let i = 0; i < 9000; i++) {
+        const x = Math.random() * w, y = Math.random() * w, l = 5 + Math.random() * 9, a = -Math.PI / 2 + (Math.random() - 0.5) * 1.5, c = 70 + Math.floor(Math.random() * 125);
+        g.strokeStyle = `rgba(${c},${c},${c},0.55)`; g.lineWidth = 1 + Math.random() * 1.2;
+        for (const ox of x < 16 ? [0, w] : x > w - 16 ? [0, -w] : [0]) for (const oy of y < 16 ? [0, w] : y > w - 16 ? [0, -w] : [0]) { g.beginPath(); g.moveTo(x + ox, y + oy); g.lineTo(x + ox + Math.cos(a) * l, y + oy + Math.sin(a) * l); g.stroke(); }
+      }
+    }));
+    blades.colorSpace = THREE.NoColorSpace; blades.wrapS = blades.wrapT = THREE.RepeatWrapping; blades.anisotropy = 8;
+    const turfMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const rgb3 = (h) => { const c = new THREE.Color(h); return `vec3(${c.r.toFixed(4)},${c.g.toFixed(4)},${c.b.toFixed(4)})`; };
+    turfMat.onBeforeCompile = (sh) => {
+      sh.uniforms.blades = { value: blades };
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vW;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW = (modelMatrix * vec4(position, 1.0)).xz;');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec2 vW; uniform sampler2D blades;').replace('#include <map_fragment>', `
+        float band = smoothstep(-0.10, 0.10, sin(vW.x * 3.14159265 / 5.5556));
+        float fine = texture2D(blades, vW / 5.0).r, mid = texture2D(blades, vW.yx / 13.7 + 0.31).r, wide = texture2D(blades, vW / 97.0).r;
+        vec3 turf = mix(${rgb3(this.day ? 0x3c8a2e : 0x35802c)}, ${rgb3(this.day ? 0x4f9e38 : 0x469237)}, band);
+        turf *= 0.43 * max(0.1, 1.0 + (fine - 0.5) * 2.2 + (mid - 0.5) * 0.9 + (wide - 0.5) * 0.9);
+        turf = mix(turf, turf * vec3(1.18, 1.04, 0.72), clamp((wide - 0.5) * 3.0, 0.0, 0.5));
+        diffuseColor.rgb = turf;`);
+    };
     const turf = new THREE.Mesh(new THREE.PlaneGeometry(W + 30, H + 30), turfMat);
     turf.rotation.x = -Math.PI / 2; turf.receiveShadow = true; sc.add(turf);
-    const img = new Image();
-    img.onload = () => {
-      if (this.dead) return;
-      const t = this.keep(canvasTex(768, 768, (g) => g.drawImage(img, 0, 0, 768, 768, 0, 0, 768, 768)));   // 3 mowing periods, clear of the corner mark
-      t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set((W + 30) / 37.5, (H + 30) / 37.5); t.offset.set(0.13, 0.2); t.anisotropy = 16;
-      turfMat.map = t; turfMat.color.setHex(this.day ? 0xf2ffe8 : 0xd8f0d0); turfMat.needsUpdate = true;
-    };
-    img.src = 'game/assets/grass.png';
     // lines on their own crisp layer
     const lines = this.keep(canvasTex(Math.round(W * k), Math.round(H * k), (g, w, h) => {
       const ox = run * k, oy = run * k, pw = PW * k, ph = PH * k;
       g.clearRect(0, 0, w, h);
       // worn goalmouths
       [[ox + 30, 1], [ox + pw - 30, -1]].forEach(([gx]) => { const gr = g.createRadialGradient(gx, oy + ph / 2, 10, gx, oy + ph / 2, 150); gr.addColorStop(0, 'rgba(120,100,50,0.22)'); gr.addColorStop(1, 'rgba(120,100,50,0)'); g.fillStyle = gr; g.fillRect(gx - 160, oy + ph / 2 - 160, 320, 320); });
-      g.strokeStyle = 'rgba(255,255,255,0.94)'; g.lineWidth = 3.8; g.fillStyle = 'rgba(255,255,255,0.94)';
+      g.strokeStyle = 'rgba(244,250,240,0.86)'; g.lineWidth = 3.6; g.fillStyle = 'rgba(244,250,240,0.86)';
       const L = (v) => v * S * k, cx = ox + pw / 2, cy = oy + ph / 2;
       g.strokeRect(ox, oy, pw, ph);
       g.beginPath(); g.moveTo(cx, oy); g.lineTo(cx, oy + ph); g.stroke();
@@ -109,9 +124,9 @@ export class View3D {
   buildGoals() {
     const gw = GOAL_W * S, gd = GOAL_D * S, gh = 3.6, postR = 0.16, sc = this.scene;
     const white = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.35 });
-    const netTex = this.keep(canvasTex(128, 128, (g) => { g.clearRect(0, 0, 128, 128); g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 2.5; for (let i = 0; i <= 128; i += 16) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 128); g.moveTo(0, i); g.lineTo(128, i); g.stroke(); } }));
+    const netTex = this.keep(canvasTex(512, 512, (g) => { g.clearRect(0, 0, 512, 512); g.strokeStyle = 'rgba(255,255,255,0.85)'; g.lineWidth = 3.2; for (let i = 0; i <= 512; i += 64) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i, 512); g.moveTo(0, i); g.lineTo(512, i); g.stroke(); } }));
     netTex.wrapS = netTex.wrapT = THREE.RepeatWrapping;
-    const net = (w, h) => { const t = this.keep(netTex.clone()); t.needsUpdate = true; t.repeat.set(w / 1.0, h / 1.0); return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false })); };
+    const net = (w, h) => { const t = this.keep(netTex.clone()); t.needsUpdate = true; t.repeat.set(w / 2.2, h / 2.2); t.anisotropy = 8; return new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ map: t, transparent: true, side: THREE.DoubleSide, depthWrite: false })); };
     this.nets = [];
     [-1, 1].forEach((d) => {
       const g = new THREE.Group(); g.position.x = d * PW / 2;
@@ -145,43 +160,33 @@ export class View3D {
     bowl.position.y = 26; sc.add(bowl);
 
     // LED advertising boards (scrolling)
-    const adTex = this.keep(canvasTex(2048, 64, (g, w, h) => {
-      const words = ['F17 PRO ACADEMY', 'PLAY · TRAIN · WIN', home.name || 'F17', 'GO F17!'];
-      const cols = [css(home.jersey), '#0b1220', css(home.trim), '#0b1220'];
-      const seg = w / 8;
-      for (let i = 0; i < 8; i++) {
-        g.fillStyle = cols[i % 4]; g.fillRect(i * seg, 0, seg, h);
-        g.fillStyle = i % 4 === 2 ? '#0b1220' : i % 4 === 0 ? css(home.trim) : '#ffffff'; g.font = '800 40px "Barlow Condensed", Arial'; g.textAlign = 'center'; g.textBaseline = 'middle';
-        g.fillText(words[i % 4], i * seg + seg / 2, h / 2 + 2);
+    const adTex = this.keep(canvasTex(2048, 128, (g, w, h) => {
+      const words = ['F17 PRO ACADEMY', 'PLAY  ·  TRAIN  ·  WIN', home.name || 'F17', 'GO F17!'];
+      const cols = [css(home.jersey), '#0b1220', css(home.trim), '#0b1220'], ink = [css(home.trim), '#ffffff', '#0b1220', css(home.trim)];
+      const seg = w / 4;
+      for (let i = 0; i < 4; i++) {
+        g.fillStyle = cols[i]; g.fillRect(i * seg, 0, seg, h);
+        g.fillStyle = ink[i]; g.textAlign = 'center'; g.textBaseline = 'middle';
+        let f = 92; do { f -= 4; g.font = `800 ${f}px "Barlow Condensed", Arial`; } while (g.measureText(words[i]).width > seg - 50);
+        g.fillText(words[i], i * seg + seg / 2, h / 2 + 4);
       }
     }));
     adTex.wrapS = THREE.RepeatWrapping;
     this.ads = [];
     const board = (len, x, z, ry) => {
-      const t = this.keep(adTex.clone()); t.needsUpdate = true; t.repeat.set(len / 64, 1); this.ads.push(t);
-      const b = new THREE.Mesh(new THREE.BoxGeometry(len, 1.5, 0.3), new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: day ? 0.25 : 0.85, roughness: 0.5 }));
-      b.position.set(x, 0.75, z); b.rotation.y = ry; b.castShadow = true; sc.add(b);
+      const t = this.keep(adTex.clone()); t.needsUpdate = true; t.repeat.set(len / 30, 1); this.ads.push(t);
+      const b = new THREE.Mesh(new THREE.BoxGeometry(len, 1.9, 0.3), new THREE.MeshStandardMaterial({ map: t, emissiveMap: t, emissive: 0xffffff, emissiveIntensity: day ? 0.25 : 0.85, roughness: 0.5 }));
+      b.position.set(x, 0.95, z); b.rotation.y = ry; b.castShadow = true; sc.add(b);
     };
     board(bw, 0, -bh / 2, 0); board(bh, -bw / 2, 0, Math.PI / 2); board(bh, bw / 2, 0, -Math.PI / 2);   // none on the camera side
 
-    // crowd: thousands of seated fans in club colours
-    const fan = [css(home.jersey), css(home.jersey), css(home.jerseyLight || home.jersey), css(home.trim), '#f8fafc', '#1f2937', '#dc2626', '#2563eb', '#f59e0b', '#e5e7eb', '#111827'];
-    const skins = ['#f1c6a0', '#e0ac7e', '#c68e62', '#a86d48', '#7e4b2c', '#5a3220'];
-    const crowdTex = this.keep(canvasTex(1024, 512, (g, w, h) => {
-      g.fillStyle = day ? '#39424f' : '#161d2b'; g.fillRect(0, 0, w, h);
-      const rows = 32, cols = 128, rh = h / rows, cw = w / cols;
-      for (let r = 0; r < rows; r++) {
-        g.fillStyle = 'rgba(0,0,0,0.28)'; g.fillRect(0, r * rh + rh - 3, w, 3);
-        for (let c = 0; c < cols; c++) {
-          if (Math.random() < 0.07) continue;
-          const x = c * cw + (r % 2 ? cw / 2 : 0), y = r * rh, up = Math.random() < 0.12;
-          g.fillStyle = fan[Math.floor(Math.random() * Math.random() * fan.length * 1.6) % fan.length]; g.fillRect(x + 1, y + 7, cw - 2, rh - 8);
-          if (up) g.fillRect(x, y + 1, 1.6, 7);
-          g.fillStyle = skins[Math.floor(Math.random() * skins.length)]; g.beginPath(); g.arc(x + cw / 2, y + 5, 2.7, 0, 7); g.fill();
-        }
-      }
+    // empty seats in club colours; the fans themselves are added in addCrowd()
+    const crowdTex = this.keep(canvasTex(512, 256, (g, w, h) => {
+      const rows = 8, cols = 40, rh = h / rows, cw = w / cols, seat = new THREE.Color(home.jersey).lerp(new THREE.Color(0x0b1220), day ? 0.62 : 0.72).getStyle();
+      g.fillStyle = new THREE.Color(home.jersey).lerp(new THREE.Color(0x0b1220), day ? 0.8 : 0.88).getStyle(); g.fillRect(0, 0, w, h);
+      for (let r = 0; r < rows; r++) { g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(0, r * rh + rh * 0.72, w, rh * 0.28); g.fillStyle = seat; for (let c = 0; c < cols; c++) g.fillRect(c * cw + 1.5, r * rh + 4, cw - 3, rh * 0.62); }
     }));
-    crowdTex.wrapS = crowdTex.wrapT = THREE.RepeatWrapping; crowdTex.anisotropy = 16;
+    crowdTex.wrapS = crowdTex.wrapT = THREE.RepeatWrapping; crowdTex.anisotropy = 8;
     const ribbon = this.keep(canvasTex(1024, 32, (g, w, h) => { g.fillStyle = '#05080f'; g.fillRect(0, 0, w, h); g.font = '800 24px "Barlow Condensed", Arial'; g.textBaseline = 'middle'; g.fillStyle = css(home.trim); for (let i = 0; i < 4; i++) g.fillText('F17 PRO ACADEMY   ★   ' + (home.name || 'F17') + '   ★', i * 256 + 8, h / 2 + 1); }));
     ribbon.wrapS = THREE.RepeatWrapping; this.ads.push(ribbon);
     const quad = (len, z0, y0, z1, y1, mat, ux = 1, uy = 1) => {
@@ -252,6 +257,31 @@ export class View3D {
     this.flashRate = 1.5;
   }
 
+  /** Fill the stands the camera can see with fans (needs the player model). */
+  addCrowd() {
+    const seats = [], v = V(0, 0, 0);
+    this.crowdPts.slice(0, 3).forEach((st, k) => {
+      st.g.updateMatrixWorld(true); const yaw = st.g.rotation.y + Math.PI;
+      [[1.6, 0, st.d1, st.h1, 1], [st.fy + 2.6, st.d1, st.d2, st.h2, 0.72]].forEach(([y0, z0, d, h, shade]) => {
+        const rows = Math.floor(d / 2.1);
+        for (let r = 0; r < rows; r++) for (let x = -st.len / 2 + 1 + (r % 2) * 0.8; x < st.len / 2 - 1; x += 1.62) {
+          if (Math.random() < 0.06) continue;
+          const u = (r + 0.4) / rows; v.set(x + (Math.random() - 0.5) * 0.35, y0 + h * u - 0.9, z0 + d * u); st.g.localToWorld(v);
+          seats.push({ x: v.x, y: v.y, z: v.z, yaw, shade: shade * (this.day ? 1 : 0.9) * (0.8 + 0.2 * (1 - u)) });
+        }
+      }); void k;
+    });
+    this.crowd = buildCrowd(this.renderer, this.gltf, TEAM[0], TEAM[1], seats, !this.day);
+    this.scene.add(this.crowd.mesh);
+  }
+
+  /** The nearer the ball is to a goal, the more of the crowd is on its feet; a goal lifts everyone. */
+  crowdMood(b) {
+    if (this.m.state === 'goal') return this.m.goalTeam === this.m.userTeam ? 1 : 0.35;
+    if (this.m.state === 'fulltime') return this.m.score && this.m.score[0] >= this.m.score[1] ? 0.8 : 0.2;
+    return 0.06 + 0.4 * Math.max(0, (Math.abs(b.x - CX) - PITCH_W * 0.28) / (PITCH_W * 0.22));
+  }
+
   buildBall() {
     this.ball = new THREE.Mesh(new THREE.SphereGeometry(BALL_R3, 32, 20), ballMaterial());
     this.ball.castShadow = true; this.scene.add(this.ball);
@@ -266,9 +296,9 @@ export class View3D {
 
   buildFx() {
     const sc = this.scene;
-    this.ring = new THREE.Mesh(new THREE.RingGeometry(1.25, 1.6, 40), new THREE.MeshBasicMaterial({ color: 0xf1c40f, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }));
+    this.ring = new THREE.Mesh(new THREE.RingGeometry(1.02, 1.2, 48), new THREE.MeshBasicMaterial({ color: 0xf1c40f, transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }));
     this.ring.rotation.x = -Math.PI / 2; this.ring.position.y = 0.06; this.ring.visible = false; this.ring.renderOrder = 3; sc.add(this.ring);
-    this.arrow = new THREE.Mesh(new THREE.ConeGeometry(0.42, 0.9, 3), new THREE.MeshBasicMaterial({ color: 0xf1c40f }));
+    this.arrow = new THREE.Mesh(new THREE.ConeGeometry(0.26, 0.5, 4), new THREE.MeshBasicMaterial({ color: 0xf1c40f }));
     this.arrow.rotation.x = Math.PI; this.arrow.visible = false; sc.add(this.arrow);
     this.target = new THREE.Mesh(new THREE.TorusGeometry(1.25, 0.12, 8, 40), new THREE.MeshBasicMaterial({ color: 0xf1c40f }));
     this.target.rotation.y = Math.PI / 2; this.target.visible = false; sc.add(this.target);
@@ -313,19 +343,22 @@ export class View3D {
   // ─── Players ──────────────────────────────────────────────────────────────
   syncPlayers() {
     const list = this.m.players;
+    let made = 0;
     for (const p of list) {
       if (this.figs.has(p)) continue;
+      if (made++ >= 2) return;                       // two a frame, so the loading bar keeps moving while kits are painted
       const kit = TEAM[p.team], seed = p.team * 11 + p.idx;
       const spec = specFor(kit, seed, { gk: p.isGK, gkJersey: p.team === 0 ? 0xff3d9a : 0x22c7f0, num: p.num, name: p.name || '', height: PLAYER_H * (p.hero ? 1.04 : 0.96 + ((seed * 13) % 9) / 100), ...(p.hero ? HERO_LOOK : {}) });
       const fig = new Figure(this.gltf, spec);
       fig.yaw = Math.PI / 2 - p.facing;
       const f = { p, fig, seq: p.animSeq || 0, blob: this.blob(2.5), tag: null, star: null };
-      f.tag = labelSprite(p.name || String(p.num), p.hero ? '#fde047' : '#ffffff'); f.tag.visible = false; this.scene.add(f.tag);
-      if (p.hero) { f.star = labelSprite('★', '#fde047'); f.star.scale.set(2.2, 0.83, 1); this.scene.add(f.star); }
+      f.tag = labelSprite(p.name || String(p.num), p.hero ? '#fde047' : '#ffffff'); f.tag.scale.set(2.35, 0.88, 1); f.tag.visible = false; this.scene.add(f.tag);
+      if (p.hero) { f.star = labelSprite('★', '#fde047'); f.star.scale.set(1.7, 0.64, 1); this.scene.add(f.star); }
       this.scene.add(fig.root);
       this.figs.set(p, f);
     }
     if (this.figs.size !== list.length) for (const [p, f] of this.figs) if (!list.includes(p)) this.dropFig(p, f);
+    if (!made && !this.crowd) this.addCrowd();
   }
 
   dropFig(p, f) {
@@ -427,18 +460,18 @@ export class View3D {
       fig.root.visible = !(goal && p !== scorer && Math.hypot(this.cam.position.x - px, this.cam.position.z - pz) < 4.5);
       f.blob.visible = fig.root.visible;
       f.blob.position.set(px, 0.04, pz); f.blob.scale.setScalar(2.5 - Math.min(1, lift) * 0.8);
-      const show = (p.controlled || p.hero) && !goal;      // no floating labels in the close-up goal camera
-      f.tag.visible = show; if (show) f.tag.position.set(px, PLAYER_H + 1.15 + lift, pz);
-      if (f.star) f.star.visible = !goal;
-      if (f.star) f.star.position.set(px, PLAYER_H + 2.1 + lift + Math.sin(this.t * 4) * 0.12, pz);
+      const show = p.controlled && !goal;      // no floating labels in the close-up goal camera
+      f.tag.visible = show; if (show) f.tag.position.set(px, PLAYER_H + 0.75 + lift, pz);
+      if (f.star) f.star.visible = !goal && !p.controlled && m.state !== 'replay';
+      if (f.star) f.star.position.set(px, PLAYER_H + 0.8 + lift + Math.sin(this.t * 4) * 0.12, pz);
       if (p.controlled) ctl = f;
     }
-    this.ring.visible = this.arrow.visible = !!ctl;
+    this.ring.visible = this.arrow.visible = !!ctl && m.state !== 'goal' && m.state !== 'fulltime';
     if (ctl) {
       const pu = 1 + Math.sin(this.t * 7) * 0.06, r = ctl.fig.root.position;
       this.ring.position.set(r.x, 0.06, r.z); this.ring.scale.setScalar(pu);
       this.ring.material.color.setHex(m.boostT > 0 ? 0x38bdf8 : m.fireReady ? 0xff7a18 : 0xf1c40f);
-      this.arrow.position.set(r.x, PLAYER_H + (ctl.p.hero ? 3.1 : 2.3) + Math.sin(this.t * 6) * 0.15, r.z);
+      this.arrow.position.set(r.x, PLAYER_H + 1.6 + Math.sin(this.t * 6) * 0.15, r.z);
     }
 
     // aim arrow: where the next pass or shot will go
@@ -505,6 +538,8 @@ export class View3D {
       this.confetti.geometry.attributes.position.needsUpdate = true;
       if (this.confLife <= 0) for (let i = 1; i < p.length; i += 3) p[i] = -50;
     }
+    if (this.crowd) this.crowd.update(rdt, this.crowdMood(b));
+    this.governor(rdt);
     for (const t of this.ads) t.offset.x += rdt * 0.012;
     for (const s of this.flashes) {
       if (s.material.opacity > 0) s.material.opacity = Math.max(0, s.material.opacity - rdt * 7);
@@ -518,7 +553,23 @@ export class View3D {
     this.updateCamera(rdt, bx, bz, sp, ctl, scorer);
     this.sun.position.set(this.camAim.x - 38, 78, this.camAim.z + (this.day ? 30 : -34));
     this.sun.target.position.copy(this.camAim); this.sun.target.updateMatrixWorld();
+    // draw only the players the camera can see (with room to spare for their shadows)
+    this.cam.updateMatrixWorld();
+    FRUSTUM.setFromProjectionMatrix(MAT.multiplyMatrices(this.cam.projectionMatrix, this.cam.matrixWorldInverse));
+    for (const f of this.figs.values()) if (f.fig.root.visible) { BALL.center.copy(f.fig.root.position); BALL.center.y += 2; f.fig.root.visible = FRUSTUM.intersectsSphere(BALL); }
     this.renderer.render(this.scene, this.cam);
+  }
+
+  /** 0 → 1 while the players and crowd are being made; 1 = everything is on the pitch. */
+  get progress() { return this.crowd ? 1 : (this.ready ? 0.15 : 0) + 0.8 * this.figs.size / Math.max(1, this.m.players.length); }
+
+  /** Keeps the game smooth: if frames take too long, draw fewer pixels (the phone's own screen hides most of it). */
+  governor(rdt) {
+    if (!this.crowd || this.rt < 4 || this.govDone || document.hidden) return;
+    const f = this.ft = this.ft || []; f.push(rdt); if (f.length < 120) return;
+    const mid = [...f].sort((a, b) => a - b)[60], now = this.renderer.getPixelRatio(); f.length = 0;
+    if (this.govWas && mid > this.govWas.t * 0.93) { this.sr.setRatio(this.govWas.r); this.resize(); this.govDone = true; return; }   // fewer pixels did not help: put the sharpness back
+    if (mid > 0.0192 && now > 1) { this.govWas = { t: mid, r: now }; this.sr.setRatio(Math.max(1, now * 0.8)); this.resize(); } else this.govDone = mid <= 0.0192;
   }
 
   updateCamera(rdt, bx, bz, sp, ctl, scorer) {
@@ -532,16 +583,20 @@ export class View3D {
       aim = V(sx, 2.1, sz); pos = V(sx + d * Math.cos(a) * 8.5, 2.6, sz + (Math.sin(a) * 0.6 + 0.75) * 8.5); cut = 'scorer'; k = 6; ka = 8;
     } else if (m.state === 'goal') {
       aim = V(bx, 1.2, bz); pos = V(bx * 0.9, 8, bz + 20); k = 1.8; cut = 'net';
+    } else if (m.state === 'replay') {                                     // two camera positions, alternating goal by goal
+      const d = Math.sign(m.attackDir(m.userTeam)), gx = d * PW / 2; k = 2.6; ka = 6; cut = 'replay' + (m.repView % 2);
+      aim = V(bx, 1.3, bz);
+      pos = m.repView % 2 ? V(gx + d * 7.6, 5.6, bz * 0.35 + 6) : V(Math.max(-PW / 2, Math.min(PW / 2, bx - d * 13)), 3.4, bz + 11);
     } else if (m.state === 'fulltime') {
       const a = this.rt * 0.12; aim = V(0, 2, 0); pos = V(Math.sin(a) * 46, 15, Math.cos(a) * 46 + 6); k = 1.2; cut = 'ft';
     } else {
       const lead = Math.max(-6, Math.min(6, b.vx * S * 0.35));
       const tx = Math.max(-PW / 2 + 14, Math.min(PW / 2 - 14, bx + lead)), tz = bz * 0.55;
-      aim = V(tx, 0.8, tz - 1.5);
-      pos = V(aim.x * 0.94, 15.5, aim.z + 28.5 + Math.min(5, sp * 0.22));
+      aim = V(tx, 2.2, tz - 1.5);
+      pos = V(aim.x * 0.95, 13.2, aim.z + 33 + Math.min(4, sp * 0.18));
       if (this.rt < 2.8) k = 0.9;                                        // opening sweep down to the pitch
     }
-    if (cut !== this.cut) { if (cut === 'scorer' || (this.cut === 'scorer' && cut !== 'net')) { this.camPos.copy(pos); this.camAim.copy(aim); } this.cut = cut; }
+    if (cut !== this.cut) { if (cut === 'scorer' || cut.startsWith('replay') || this.cut.startsWith('replay') || (this.cut === 'scorer' && cut !== 'net')) { this.camPos.copy(pos); this.camAim.copy(aim); } this.cut = cut; }
     this.camPos.lerp(pos, Math.min(1, k * rdt)); this.camAim.lerp(aim, Math.min(1, ka * rdt));
     this.cam.position.copy(this.camPos);
     const sh = m.cameras.main.shakeEffect;
@@ -557,6 +612,7 @@ export class View3D {
     window.removeEventListener('resize', this.onResize);
     for (const [p, f] of this.figs) this.dropFig(p, f);
     this.scene.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { const ms = Array.isArray(o.material) ? o.material : [o.material]; ms.forEach((mm) => mm.dispose()); } });
+    if (this.crowd) this.crowd.dispose();
     this.tex.forEach((t) => t.dispose());
     if (this.sr.owner === this) { this.sr.owner = null; this.canvas.style.display = 'none'; this.renderer.clear(); }
   }

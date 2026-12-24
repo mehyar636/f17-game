@@ -116,7 +116,7 @@ export class Player extends Phaser.GameObjects.Container {
 
     const sp = this.speed;
     this.curSpeed += (sp - this.curSpeed) * Math.min(1, 10 * dt);
-    if (sp > 12 && !this.lockFacing) this.facing = lerpAngle(this.facing, Math.atan2(this.vy, this.vx), Math.min(1, 16 * dt));
+    if (sp > (this.controlled ? 40 : 12) && !this.lockFacing) this.facing = lerpAngle(this.facing, Math.atan2(this.vy, this.vx), Math.min(1, 16 * dt));
 
     // dust: hard direction changes / stops, and a trickle while sprinting
     if (dt > 0) {

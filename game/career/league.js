@@ -22,10 +22,17 @@ function newSeason(tier, season) {
   };
 }
 
+/** A saved season is usable only if its table and fixtures match the clubs of its league. */
+function valid(c) {
+  if (!c || !TIERS[c.tier] || !Array.isArray(c.table) || !Array.isArray(c.fixtures) || !(c.round >= 0)) return false;
+  const ids = new Set(teamsOf(c.tier).map(t => t.id));
+  return c.fixtures.length === ROUNDS && c.table.length === ids.size && c.table.every(r => ids.has(r.id)) && c.fixtures.every(r => r.flat().every(id => ids.has(id)));
+}
+
 /** Make sure the save has a career; returns it. Also keeps difficulty in sync with the tier. */
 export function ensureCareer(gs) {
   const d = gs.data;
-  if (!d.career || !d.career.fixtures || !d.career.table) d.career = newSeason(0, d.season || 1);
+  if (!valid(d.career)) d.career = newSeason(d.career && TIERS[d.career.tier] ? d.career.tier : 0, d.season || 1);   // a damaged save restarts the season, never the league or the hero
   d.difficulty = TIERS[d.career.tier].difficulty;
   return d.career;
 }

@@ -144,7 +144,7 @@ class Sfx {
       const g = c.createGain(); g.gain.value = 0;
       g.gain.setValueCurveAtTime(up, t0, X); g.gain.setValueCurveAtTime(down, t0 + period, X);
       src.connect(g); g.connect(this.bed); src.start(t0); src.stop(t0 + b.duration + 0.05);
-      setTimeout(() => voice(t0 + period), Math.max(0, (t0 + period - c.currentTime - 1) * 1000));
+      setTimeout(() => voice(Math.max(t0 + period, c.currentTime + 0.05)), Math.max(0, (t0 + period - c.currentTime - 1) * 1000));
     };
     voice(c.currentTime + 0.05);
   }

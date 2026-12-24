@@ -1,5 +1,7 @@
+import { button } from '../ui/widgets.js';
 import { EV, FONT, FONT_R, TEAM } from './config.js';
 import { sfx } from './sfx.js';
+import { BTN_POS, actionButton } from '../ui/buttons.js';
 
 const dk = (c) => (((c >> 16 & 255) * 0.42) << 16) | (((c >> 8 & 255) * 0.42) << 8) | ((c & 255) * 0.42 | 0);
 const lum = (c) => (0.299 * (c >> 16 & 255) + 0.587 * (c >> 8 & 255) + 0.114 * (c & 255)) / 255;
@@ -17,7 +19,7 @@ export class UIScene extends Phaser.Scene {
     this.radarDots = []; this.btns = []; this.joyId = -1;
 
     // Cinematic vignette (behind all HUD)
-    this.vignette = this.add.image(0, 0, 'm_vignette').setOrigin(0).setAlpha(0.4);
+    this.vignette = this.add.image(0, 0, 'm_vignette').setOrigin(0).setAlpha(0.4).setVisible(!!this.scene.get('Match').use2d);   // 2D view only: it would stop at the board edge on wide phones
 
     // Scoreboard
     this.scoreBg = this.add.graphics();
@@ -58,7 +60,9 @@ export class UIScene extends Phaser.Scene {
     this.powFill = this.add.rectangle(0, 0, 1, 12, 0xf1c40f).setOrigin(0, 0.5).setVisible(false);
     this.powLbl = this.add.text(0, 0, 'POWER', { fontFamily: FONT, fontSize: '11px', color: '#ffffff', letterSpacing: 3 }).setOrigin(0.5, 1).setVisible(false);
 
-    // Radar
+    // Radar (dots in the rival's own colour, brightened so it reads on the dark green)
+    const aj = TEAM[1].jersey; this.awayDot = lum(aj) < 0.28 ? (lum(TEAM[1].jerseyLight || aj) < 0.3 ? 0xf87171 : TEAM[1].jerseyLight) : aj;
+    { const d = this.awayDot, rr = (d >> 16) & 255, gg = (d >> 8) & 255, bb = d & 255; if (gg > rr + 20 && bb < gg + 60) this.awayDot = 0xfb7185; }   // green and teal clubs would look like us
     this.radarBg = this.add.graphics();
     for (let i = 0; i < 22; i++) this.radarDots.push(this.add.circle(0, 0, 3, 0xffffff));
     this.radarBall = this.add.circle(0, 0, 2.5, 0xffffff).setStrokeStyle(1, 0x000000, 0.8);
@@ -69,13 +73,18 @@ export class UIScene extends Phaser.Scene {
     this.popSub = this.add.text(0, 0, '', { fontFamily: FONT_R, fontSize: '14px', color: '#f1c40f', letterSpacing: 4 }).setOrigin(0.5).setAlpha(0);
 
     // Hints / sound
-    this.hintT = this.add.text(0, 0, 'WASD / ARROWS  move    SHIFT  sprint    SPACE (hold)  shoot    X  pass    Q  switch', {
+    this.hintT = this.add.text(0, 0, 'WASD / ARROWS  move     SHIFT  sprint     SPACE (hold)  shoot / tackle     X  pass     Q  switch     ESC  pause', {
       fontFamily: FONT_R, fontSize: '11px', color: 'rgba(255,255,255,0.42)', letterSpacing: 1,
     }).setOrigin(0.5, 1).setVisible(!this.isTouch);
-    this.muteT = this.add.text(0, 0, 'SOUND ON', { fontFamily: FONT, fontSize: '11px', color: 'rgba(255,255,255,0.6)' })
-      .setOrigin(1, 0).setInteractive({ useHandCursor: true })
-      .on('pointerdown', () => { sfx.ensure(); sfx.setMuted(!sfx.muted); this.muteT.setText(sfx.muted ? 'SOUND OFF' : 'SOUND ON'); });
+    // pause button (top right)
+    const pg = this.add.graphics(); pg.fillStyle(0x070b14, 0.7); pg.fillCircle(0, 0, 25); pg.lineStyle(2, 0xffffff, 0.35); pg.strokeCircle(0, 0, 25); pg.fillStyle(0xffffff); pg.fillRoundedRect(-9, -10, 6, 20, 2); pg.fillRoundedRect(3, -10, 6, 20, 2);
+    this.pauseBtn = this.add.container(0, 0, [pg]).setSize(50, 50).setInteractive(new Phaser.Geom.Circle(25, 25, 36), Phaser.Geom.Circle.Contains).on('pointerdown', () => this.setPaused(true));
 
+    // replay badge
+    const rg = this.add.graphics(); rg.fillStyle(0xdc2626); rg.fillRoundedRect(-74, -21, 148, 42, 8);
+    this.replayTag = this.add.container(0, 0, [rg, this.add.text(0, 0, 'REPLAY', { fontFamily: FONT, fontSize: '26px', fontStyle: 'bold', color: '#ffffff', letterSpacing: 4 }).setOrigin(0.5)]).setVisible(false).setDepth(80);
+    this.skipT = this.add.text(0, 0, 'TAP TO SKIP', { fontFamily: FONT, fontSize: '20px', color: '#ffffff', stroke: '#000', strokeThickness: 4, letterSpacing: 2 }).setOrigin(0.5).setVisible(false).setDepth(80);
+    this.buildPause();
     this.buildFullTime();
     this.buildIntro();
     if (this.isTouch) this.buildTouch();
@@ -97,7 +106,7 @@ export class UIScene extends Phaser.Scene {
         this.halfT.setText(state === 'fulltime' ? 'FULL TIME' : state === 'halftime' ? 'HALF TIME' : half === 1 ? '1ST HALF' : '2ND HALF');
         this.liveDot.setVisible(state === 'play');
       },
-      [EV.STAMINA]: (v) => { this.stamFill.setSize(Math.max(1, 120 * v), 8); this.stamFill.setFillStyle(v > 0.5 ? 0x22c55e : v > 0.25 ? 0xf59e0b : 0xef4444); },
+      [EV.STAMINA]: (v) => { this.stamFill.setSize(Math.max(1, 212 * v), 6); this.stamFill.setFillStyle(v > 0.5 ? 0x22c55e : v > 0.25 ? 0xf59e0b : 0xef4444); },
       [EV.POWER]: (v) => {
         const on = v > 0;
         this.powBg.setVisible(on); this.powFill.setVisible(on); this.powLbl.setVisible(on);
@@ -110,7 +119,7 @@ export class UIScene extends Phaser.Scene {
         dots.forEach((d, i) => {
           const c = this.radarDots[i];
           c.setPosition(x0 + d.x * this.radarW, y0 + d.y * this.radarH);
-          c.setFillStyle(d.ctrl ? 0xf1c40f : d.team === 0 ? 0x22c55e : 0xef4444);
+          c.setFillStyle(d.ctrl ? 0xffffff : d.team === 0 ? 0x4ade80 : this.awayDot);
           c.setRadius(d.ctrl ? 4 : 3);
         });
         this.radarBall.setPosition(x0 + ball.x * this.radarW, y0 + ball.y * this.radarH);
@@ -133,18 +142,25 @@ export class UIScene extends Phaser.Scene {
         if (s) this.puT.setText(`${s.emoji} ${s.label}${s.t > 0 ? '  ' + Math.ceil(s.t) + 's' : ''}`).setColor(s.type === 'fire' ? '#fdba74' : '#fde047');
       },
       [EV.OBJ]: (list) => {
+        const sig = list.map(o => o.progress + (o.done ? 'd' : '')).join(); if (sig !== this.objSig) { this.objSig = sig; this.peekObjectives(list.some(o => o.progress) ? 3200 : 9000); }
         list.forEach((o, i) => {
           const r = this.objRows[i]; if (!r) return;
           r.box.setText(o.done ? '✓' : '○').setColor(o.done ? '#22c55e' : 'rgba(255,255,255,0.6)');
-          r.txt.setText(o.text.toUpperCase()).setColor(o.done ? '#86efac' : '#ffffff').setAlpha(o.done ? 0.85 : 1);
+          r.txt.setText(o.text.toUpperCase()).setColor(o.done ? '#86efac' : '#ffffff');
           r.prog.setText(o.done ? `+${o.coins}` : `${o.progress}/${o.target}`).setColor(o.done ? '#fde047' : '#f1c40f');
           if (o.done && !r.flashed) { r.flashed = true; this.tweens.add({ targets: [r.txt, r.box], scale: { from: 1.25, to: 1 }, duration: 350, ease: 'Back.out' }); }
           if (!o.done) r.flashed = false;
         });
       },
     };
+    this.objAll = [this.objBg, this.objTitle, ...this.objRows.flatMap(r => [r.box, r.txt, r.prog])];
+    this.peekObjectives = (ms) => {
+      this.tweens.killTweensOf(this.objAll); this.objAll.forEach(o => o.setAlpha(1));
+      this.tweens.add({ targets: this.objAll, alpha: 0, delay: ms, duration: 500 });
+    };
     Object.entries(h).forEach(([k, fn]) => ev.on(k, fn));
-    const reset = () => { this.ftPanel.setVisible(false); this.sideDim(false); this.lastScore = [0, 0]; this.scoreT.setText('0 - 0'); };
+    const mt = this.scene.get('Match'); if (mt && mt.controlled) h[EV.CONTROLLED](mt.controlled.num, mt.controlled.name || mt.controlled.role);
+    const reset = () => { this.ftPanel.setVisible(false); this.sideDim(false); this.objSig = ''; this.lastScore = [0, 0]; this.scoreT.setText('0 - 0'); };
     this.events.on('reset', reset);
     this.events.once('shutdown', () => { Object.entries(h).forEach(([k, fn]) => ev.off(k, fn)); this.scale.off('resize', this.layout, this); this.events.off('reset', reset); this.sideDim(false, true); });
     if (this.input.keyboard) this.input.keyboard.on('keydown-ENTER', () => { if (this.ftPanel.visible) this.toMenu('Career'); });
@@ -155,7 +171,7 @@ export class UIScene extends Phaser.Scene {
 
   radarOrigin() {
     const { width: w, height: h } = this.scale;
-    return { x0: w - 16 - this.radarW, y0: h - 16 - this.radarH - (this.isTouch ? 236 : 0) };   // clear of the SWITCH / SPRINT buttons
+    return { x0: w / 2 - this.radarW / 2, y0: h - (this.isTouch ? 14 : 34) - this.radarH };
   }
 
   layout() {
@@ -192,27 +208,27 @@ export class UIScene extends Phaser.Scene {
     this.halfT.setPosition(w / 2 + 36, cy + ch / 2);
     this.liveDot.setPosition(w / 2 - 72, cy + ch / 2);
 
-    const bx = 18, by = h - (this.isTouch ? 182 : 22);
+    // player strip sits on top of the radar, bottom centre: name, energy, stars
+    const cw2 = 236, bx = w / 2 - cw2 / 2 + 12, by = this.radarOrigin().y0 - 22;
     this.stamBg.clear();
-    this.stamBg.fillStyle(0x000000, 0.55); this.stamBg.fillRoundedRect(bx - 8, by - 50, 176, 60, 10);
-    this.stamBg.fillStyle(0xffffff, 0.12); this.stamBg.fillRoundedRect(bx, by - 4, 120, 8, 4);
-    this.stamFill.setPosition(bx, by); this.stamLbl.setPosition(bx, by - 10); this.ctrlT.setPosition(bx, by - 24);
-    this.starIcon.setPosition(bx + 128, by - 32); this.starT.setPosition(bx + 140, by - 32);
-    // power-up chip above the stamina panel
-    this.puBg.clear(); this.puBg.fillStyle(0x000000, 0.6); this.puBg.fillRoundedRect(bx - 8, by - 86, 200, 30, 8);
-    this.puBg.fillStyle(0xf1c40f, 0.9); this.puBg.fillRect(bx - 8, by - 86, 4, 30);
-    this.puT.setPosition(bx + 4, by - 71);
+    this.stamBg.fillStyle(0x070b14, 0.72); this.stamBg.fillRoundedRect(w / 2 - cw2 / 2, by - 30, cw2, 42, 10);
+    this.stamBg.fillStyle(0xffffff, 0.16); this.stamBg.fillRoundedRect(bx, by, cw2 - 24, 6, 3);
+    this.stamFill.setPosition(bx, by + 3); this.stamLbl.setVisible(false); this.ctrlT.setPosition(bx, by - 3).setFontSize(20);
+    this.starIcon.setPosition(w / 2 + cw2 / 2 - 48, by - 15); this.starT.setPosition(w / 2 + cw2 / 2 - 36, by - 15);
+    // active power-up, above the strip
+    this.puBg.clear(); this.puBg.fillStyle(0x070b14, 0.78); this.puBg.fillRoundedRect(w / 2 - 110, by - 72, 220, 34, 10); this.puBg.lineStyle(2, 0xf1c40f, 0.9); this.puBg.strokeRoundedRect(w / 2 - 110, by - 72, 220, 34, 10);
+    this.puT.setPosition(w / 2, by - 55).setOrigin(0.5).setFontSize(20);
     // objectives (top-left)
-    const ox = 14, oy = 14, ow = compact ? 210 : 250;
-    this.objBg.clear(); this.objBg.fillStyle(0x000000, 0.55); this.objBg.fillRoundedRect(ox, oy, ow, 92, 10);
-    this.objBg.fillStyle(0xf1c40f, 0.9); this.objBg.fillRect(ox, oy + 10, 3, 72);
-    this.objTitle.setPosition(ox + 12, oy + 7);
-    this.objRows.forEach((r, i) => { const ry = oy + 32 + i * 21; r.box.setPosition(ox + 12, ry); r.txt.setPosition(ox + 30, ry).setFontSize(compact ? 13 : 15); r.prog.setPosition(ox + ow - 10, ry); });
+    const ox = 14, oy = 14, ow = 290;
+    this.objBg.clear(); this.objBg.fillStyle(0x070b14, 0.74); this.objBg.fillRoundedRect(ox, oy, ow, 120, 12);
+    this.objBg.fillStyle(0xf1c40f, 0.9); this.objBg.fillRect(ox, oy + 12, 4, 88);
+    this.objTitle.setPosition(ox + 14, oy + 8).setFontSize(13);
+    this.objRows.forEach((r, i) => { const ry = oy + 40 + i * 26; r.box.setPosition(ox + 12, ry); r.txt.setPosition(ox + 30, ry).setFontSize(20); r.prog.setPosition(ox + ow - 10, ry); });
     // praise pop, above the big pop
     this.praiseT.setPosition(w / 2, h * 0.18);
     this.praiseSub.setPosition(w / 2, h * 0.18 + 34);
 
-    const pw = 180, px = w / 2 - pw / 2, py = h - (this.isTouch ? 200 : 70);
+    const pw = 180, px = w / 2 - pw / 2, py = by - 104;
     this.powBg.clear();
     this.powBg.fillStyle(0x000000, 0.6); this.powBg.fillRoundedRect(px - 8, py - 26, pw + 16, 46, 8);
     this.powBg.fillStyle(0xffffff, 0.12); this.powBg.fillRoundedRect(px, py - 6, pw, 12, 6);
@@ -232,7 +248,7 @@ export class UIScene extends Phaser.Scene {
     this.popT.setPosition(w / 2, h * 0.36);
     this.popSub.setPosition(w / 2, h * 0.36 + 48);
     this.hintT.setPosition(w / 2, h - 8);
-    this.muteT.setPosition(w - 14, 14);
+    this.pauseBtn.setPosition(w - 42, 40); this.replayTag.setPosition(110, 130); this.skipT.setPosition(w / 2, h - 40); this.pausePanel.setPosition(w / 2, h / 2);
     this.ftPanel.setPosition(w / 2, h / 2);
     this.layoutTouch();
   }
@@ -302,65 +318,95 @@ export class UIScene extends Phaser.Scene {
     sfx.ensure();
   }
 
+  buildPause() {
+    const dim = this.add.rectangle(0, 0, 4000, 4000, 0x030712, 0.72).setInteractive();
+    const card = this.add.graphics(); card.fillStyle(0x0b1220, 0.98); card.fillRoundedRect(-190, -210, 380, 420, 22); card.lineStyle(2, 0xf1c40f, 0.8); card.strokeRoundedRect(-190, -210, 380, 420, 22);
+    const title = this.add.text(0, -160, 'PAUSED', { fontFamily: FONT, fontSize: '46px', fontStyle: 'bold', color: '#ffffff' }).setOrigin(0.5);
+    const mk = (y, label, color, tc, cb) => {
+      const g = this.add.graphics(); g.fillStyle(color); g.fillRoundedRect(-150, -31, 300, 62, 16);
+      const t = this.add.text(0, 0, label, { fontFamily: FONT, fontSize: '26px', fontStyle: 'bold', color: tc }).setOrigin(0.5);
+      const c = this.add.container(0, y, [g, t]).setSize(300, 62).setInteractive({ useHandCursor: true }).on('pointerdown', () => { sfx.ensure(); sfx.click(); c.setScale(0.95); }).on('pointerout', () => c.setScale(1)).on('pointerup', () => { c.setScale(1); cb(t); });
+      return c;
+    };
+    this.pausePanel = this.add.container(0, 0, [dim, card, title,
+      mk(-80, 'PLAY ON', 0x22c55e, '#04170a', () => this.setPaused(false)),
+      mk(-6, 'START AGAIN', 0x1f2937, '#ffffff', () => { this.setPaused(false); this.restart(); }),
+      mk(68, sfx.muted ? 'SOUND: OFF' : 'SOUND: ON', 0x1f2937, '#ffffff', (t) => { sfx.setMuted(!sfx.muted); t.setText(sfx.muted ? 'SOUND: OFF' : 'SOUND: ON'); }),
+      mk(142, 'LEAVE MATCH', 0x7f1d1d, '#ffffff', () => { this.setPaused(false); this.toMenu('Menu'); }),
+    ]).setVisible(false).setDepth(110);
+    const away = () => { if (document.hidden) this.setPaused(true); };           // phone locked or app switched: stop the match
+    document.addEventListener('visibilitychange', away);
+    this.events.once('shutdown', () => document.removeEventListener('visibilitychange', away));
+    const kb = this.input.keyboard; if (kb) ['ESC', 'P'].forEach((k) => kb.on('keydown-' + k, () => this.setPaused(!this.pausePanel.visible)));
+  }
+
+  setPaused(on) {
+    if (this.ftPanel.visible || on === this.pausePanel.visible) return;
+    this.pausePanel.setVisible(on); this.sideDim(on, !on);
+    if (on) this.scene.pause('Match'); else this.scene.resume('Match');
+  }
+
+  /** Buttons say what they will do right now: with the ball SHOOT / PASS, without it TACKLE / SWITCH. */
+  update() {
+    const m = this.scene.get('Match'); if (!m || !m.ball || !this.scene.isActive('Match')) return;
+    const own = m.ball.owner, def = !!own && own.team !== m.userTeam;
+    for (const b of this.btns) { if (b.name === 'shoot') def ? b.set('TACKLE', 'tackle') : b.set('SHOOT', 'shoot'); else if (b.name === 'pass') def ? b.set('SWITCH', 'switch') : b.set('PASS', 'pass'); }
+    const rep = m.state === 'replay', show = !(rep || m.state === 'goal' || m.state === 'fulltime');
+    if (show !== this.wasShow) {
+      this.wasShow = show;
+      [...this.btns.map(b => b.c), this.joyBase, this.joyKnob, this.radarBg, ...this.radarDots, this.radarBall, this.stamBg, this.stamFill, this.ctrlT, this.starIcon, this.starT, this.aimT].forEach(o => o && o.setVisible(show));
+    }
+    if (rep !== this.wasReplay) {
+      this.wasReplay = rep; this.replayTag.setVisible(rep); this.skipT.setVisible(rep);
+      if (rep) { this.tweens.add({ targets: this.replayTag, alpha: { from: 0.35, to: 1 }, duration: 500, yoyo: true, repeat: -1 }); this.input.once('pointerdown', () => m.skipReplay()); }
+      else { this.tweens.killTweensOf(this.replayTag); }
+    }
+  }
+
   buildFullTime() {
     const bg = this.add.rectangle(0, 0, 4000, 4000, 0x000000, 0.78).setInteractive();
     this.ftCard = this.add.graphics();
-    this.ftTitle = this.add.text(0, -150, 'FULL TIME', { fontFamily: FONT_R, fontSize: '13px', color: 'rgba(255,255,255,0.6)', letterSpacing: 6 }).setOrigin(0.5);
-    this.ftNames = this.add.text(0, -116, 'F17   vs   RIVALS', { fontFamily: FONT, fontSize: '14px', color: '#ffffff' }).setOrigin(0.5);
-    this.ftRes = this.add.text(0, -70, 'DRAW', { fontFamily: FONT, fontSize: '46px', color: '#f1c40f', stroke: '#000', strokeThickness: 4 }).setOrigin(0.5);
-    this.ftScore = this.add.text(0, -8, '0  :  0', { fontFamily: FONT, fontSize: '50px', color: '#ffffff' }).setOrigin(0.5);
-    this.ftInfo = this.add.text(0, 44, '', { fontFamily: FONT_R, fontSize: '13px', color: 'rgba(255,255,255,0.5)' }).setOrigin(0.5);
-    this.ftRating = this.add.text(0, 70, '', { fontFamily: FONT, fontSize: '16px', color: '#ffd700' }).setOrigin(0.5);
-    // kids: 3 big stars + coins + objectives summary
-    this.ftStars = [0, 1, 2].map(i => this.add.image(-60 + i * 60, -118, 'm_star').setScale(0.95).setTint(0x334155));
-    this.ftCoinIcon = this.add.image(-40, 118, 'm_coin').setScale(0.6);
-    this.ftCoins = this.add.text(-24, 118, '+0 COINS', { fontFamily: FONT, fontSize: '20px', color: '#fde047' }).setOrigin(0, 0.5);
-    this.ftObjs = this.add.text(-270, 150, '', { fontFamily: FONT_R, fontSize: '12px', color: 'rgba(255,255,255,0.7)', lineSpacing: 2 }).setOrigin(0, 0.5);
-    const mkBtn = (x, label, color, tc, cb) => {
-      const bbg = this.add.graphics(); bbg.fillStyle(color); bbg.fillRoundedRect(-110, -26, 220, 52, 26);
-      const bt = this.add.text(0, 0, label, { fontFamily: FONT, fontSize: '15px', color: tc }).setOrigin(0.5);
-      const c = this.add.container(x, 140, [bbg, bt]).setSize(232, 56).setInteractive({ useHandCursor: true })
-        .on('pointerdown', () => { sfx.ensure(); c.setScale(0.94); }).on('pointerup', () => { c.setScale(1); cb(); })
-        .on('pointerover', () => c.setScale(1.05)).on('pointerout', () => c.setScale(1));
-      return c;
-    };
-    const b1 = mkBtn(-125, 'CONTINUE', 0x22c55e, '#04170a', () => this.toMenu('Career'));
-    const b2 = mkBtn(125, 'MAIN MENU', 0x1f2937, '#ffffff', () => this.toMenu('Menu'));
-    // vertical layout inside a 600×460 card (y from -230 to 230)
-    this.ftTitle.setY(-200); this.ftNames.setY(-130); this.ftRes.setY(-86); this.ftScore.setY(-30);
-    this.ftInfo.setY(22); this.ftRating.setY(46);
-    this.ftStars.forEach((s, i) => s.setPosition(-64 + i * 64, -168));
-    this.ftCoinIcon.setPosition(-46, 104); this.ftCoins.setPosition(-30, 104);
-    this.ftObjs.setPosition(-276, 150);
-    b1.setY(206); b2.setY(206);
-    this.ftPanel = this.add.container(0, 0, [bg, this.ftCard, this.ftTitle, this.ftNames, this.ftRes, this.ftScore, this.ftInfo, this.ftRating,
-      ...this.ftStars, this.ftCoinIcon, this.ftCoins, this.ftObjs, b1, b2]).setVisible(false).setDepth(100);
+    const T = (y, size, color, o = {}) => this.add.text(o.x || 0, y, '', { fontFamily: o.r ? FONT_R : FONT, fontSize: size + 'px', color, ...(o.s ? { stroke: '#000', strokeThickness: o.s } : {}), ...(o.l ? { letterSpacing: o.l } : {}) }).setOrigin(o.ox ?? 0.5, 0.5);
+    this.ftTitle = T(-250, 15, 'rgba(255,255,255,0.75)', { r: 1, l: 5 }).setText('FULL TIME');
+    this.ftStars = [0, 1, 2].map(i => this.add.image(-88 + i * 88, i === 1 ? -200 : -192, 'm_star').setScale(1.25).setTint(0x334155));
+    this.ftRes = T(-124, 60, '#f1c40f', { s: 6 });
+    this.ftScore = T(-44, 72, '#ffffff');
+    this.ftHome = T(-44, 20, '#ffffff', { x: -112, ox: 1 }); this.ftAway = T(-44, 20, '#ffffff', { x: 112, ox: 0 });
+    // three tiles: goals, XP, coins
+    this.ftTiles = ['YOUR GOALS', 'XP', 'COINS'].map((l, i) => { const x = -212 + i * 212; return { v: T(34, 30, i === 2 ? '#fde047' : '#ffffff', { x }), l: T(60, 12, 'rgba(255,255,255,0.7)', { x, r: 1, l: 2 }).setText(l) }; });
+    this.ftRating = T(98, 19, '#fde047');
+    this.ftObjs = [0, 1, 2].map(i => ({ t: T(144 + i * 25, 16, '#ffffff', { x: -290, ox: 0 }), c: T(144 + i * 25, 16, '#fde047', { x: 290, ox: 1 }) }));
+    const b1 = button(this, -150, 248, 280, 60, 'CONTINUE', { size: 26, onClick: () => this.toMenu('Career') });
+    const b2 = button(this, 150, 248, 280, 60, 'MAIN MENU', { size: 24, color: 0x334155, text: '#ffffff', onClick: () => this.toMenu('Menu') });
+    this.ftPanel = this.add.container(0, 0, [bg, this.ftCard, this.ftTitle, this.ftRes, this.ftScore, this.ftHome, this.ftAway, this.ftRating,
+      ...this.ftTiles.flatMap(t => [t.v, t.l]), ...this.ftStars, ...this.ftObjs.flatMap(o => [o.t, o.c]), b1, b2]).setVisible(false).setDepth(100);
   }
 
   showFullTime(r) {
     const col = r.won ? 0x22c55e : r.drew ? 0xf1c40f : 0xef4444;
     const c = this.ftCard; c.clear();
-    c.fillStyle(0x0b1220, 0.98); c.fillRoundedRect(-300, -230, 600, 460, 20);
-    c.lineStyle(2, col, 0.9); c.strokeRoundedRect(-300, -230, 600, 460, 20);
-    c.fillStyle(col); c.fillRoundedRect(-300, -230, 600, 6, { tl: 20, tr: 20, bl: 0, br: 0 });
-    c.fillStyle(0xffffff, 0.06); c.fillRoundedRect(-210, 72, 420, 9, 4);
-    c.fillStyle(0xffd700); c.fillRoundedRect(-210, 72, Math.max(6, Math.round(420 * (r.xpFrac || 0))), 9, 4);
-    c.fillStyle(0xffffff, 0.05); c.fillRoundedRect(-284, 124, 568, 54, 10);
-    this.ftNames.setText(`${TEAM[0].name}   vs   ${r.awayName || 'RIVALS'}`);
-    this.ftRes.setText(r.won ? 'VICTORY!' : r.drew ? 'DRAW' : 'DEFEAT').setColor(r.won ? '#22c55e' : r.drew ? '#f1c40f' : '#ef4444');
-    this.ftScore.setText(`${r.home}  :  ${r.away}`);
-    this.ftInfo.setText(`YOUR GOALS: ${r.userGoals}      XP EARNED: +${r.xp}      STARS COLLECTED: ${r.stars ?? 0}`);
-    this.ftRating.setText(r.league ? `${r.league.name}:  ${ord(r.league.position)} PLACE  ·  ${r.league.points} PTS${r.league.seasonOver ? '  ·  SEASON OVER' : ''}` : `FRIENDLY  ·  RATING ${r.rating}`);
-    this.ftCoins.setText(`+${r.coins || 0} COINS`);
+    c.fillStyle(0x000000, 0.45); c.fillRoundedRect(-336, -272, 680, 566, 26);
+    c.fillStyle(0x0b1220, 0.98); c.fillRoundedRect(-340, -280, 680, 566, 26);
+    c.fillStyle(col, 0.16); c.fillRoundedRect(-340, -280, 680, 192, { tl: 26, tr: 26, bl: 0, br: 0 });
+    c.lineStyle(2.5, col, 0.9); c.strokeRoundedRect(-340, -280, 680, 566, 26);
+    c.fillStyle(0xffffff, 0.06); [-1, 0, 1].forEach(k => c.fillRoundedRect(k * 212 - 100, 10, 200, 64, 12));
+    c.fillStyle(0xffffff, 0.1); c.fillRoundedRect(-310, 114, 620, 8, 4);
+    c.fillStyle(0xfacc15); c.fillRoundedRect(-310, 114, Math.max(8, Math.round(620 * (r.xpFrac || 0))), 8, 4);
+    this.ftHome.setText(TEAM[0].name); this.ftAway.setText(r.awayName || 'RIVALS');
+    [this.ftHome, this.ftAway].forEach(t => t.setScale(Math.min(1, 200 / t.width)));
+    this.ftRes.setText(r.won ? 'VICTORY!' : r.drew ? 'DRAW' : 'GOOD TRY!').setColor(r.won ? '#4ade80' : r.drew ? '#fde047' : '#fca5a5');
+    this.ftScore.setText(`${r.home} - ${r.away}`);
+    this.ftTiles[0].v.setText(String(r.userGoals)); this.ftTiles[1].v.setText(`+${r.xp}`); this.ftTiles[2].v.setText(`+${r.coins || 0}`);
+    this.ftRating.setText(r.league ? `${r.league.name}   ·   ${ord(r.league.position).toUpperCase()} PLACE   ·   ${r.league.points} PTS${r.league.seasonOver ? '   ·   SEASON OVER' : ''}` : `FRIENDLY   ·   RATING ${r.rating}`);
     const objs = r.objectives || [];
-    this.ftObjs.setText(objs.map(o => `${o.done ? '✓' : '○'}  ${o.text.toUpperCase()}${o.done ? '   +' + o.coins : ''}`).join('\n'));
+    this.ftObjs.forEach((o, i) => { const q = objs[i]; o.t.setText(q ? `${q.done ? '✓' : '○'}   ${q.text.toUpperCase()}` : '').setColor(q && q.done ? '#86efac' : 'rgba(255,255,255,0.6)'); o.c.setText(q && q.done ? `+${q.coins}` : ''); });
     // stars light up one by one
     const n = r.starRating || 1;
     this.ftStars.forEach((s, i) => {
-      s.setTint(0x334155).setScale(0.95);
+      s.setTint(0x334155).setScale(1.25);
       if (i < n) this.time.delayedCall(1500 + i * 350, () => {
         s.setTint(0xfacc15);
-        this.tweens.add({ targets: s, scale: { from: 1.8, to: 1.05 }, angle: { from: -30, to: 0 }, duration: 380, ease: 'Back.out' });
+        this.tweens.add({ targets: s, scale: { from: 2.2, to: 1.4 }, angle: { from: -30, to: 0 }, duration: 380, ease: 'Back.out' });
         sfx.star();
       });
     });
@@ -386,26 +432,13 @@ export class UIScene extends Phaser.Scene {
   buildTouch() {
     // the stick is always on screen at its home spot (bottom-left) so kids can see where to steer;
     // it jumps under the thumb wherever the left half is touched and goes home on release
-    this.joyBase = this.add.circle(0, 0, 58, 0xffffff, 0.18).setStrokeStyle(2, 0xffffff, 0.35);
-    this.joyKnob = this.add.circle(0, 0, 26, 0xffffff, 0.5);
+    this.joyBase = this.add.circle(0, 0, 62, 0x070b14, 0.38).setStrokeStyle(3, 0xffffff, 0.5);
+    this.joyKnob = this.add.circle(0, 0, 29, 0xffffff, 0.8).setStrokeStyle(4, 0x000000, 0.15);
     this.joyHome = () => { const hx = 126, hy = this.scale.height - 104; this.joyBase.setPosition(hx, hy).setAlpha(0.85); this.joyKnob.setPosition(hx, hy).setAlpha(0.85); };
-    const mkBtn = (name, label, r, color) => {
-      const bg = this.add.circle(0, 0, r, color, 0.82).setStrokeStyle(3, 0xffffff, 0.5);
-      const t = this.add.text(0, 0, label, { fontFamily: FONT, fontSize: `${Math.round(r * 0.36)}px`, color: '#ffffff' }).setOrigin(0.5);
-      // generous circular hit area; the button is released only by the finger that pressed it
-      const c = this.add.container(0, 0, [bg, t]).setSize(r * 2, r * 2).setInteractive(new Phaser.Geom.Circle(r, r, r + 14), Phaser.Geom.Circle.Contains);
-      let by = -1;
-      const send = (down) => { sfx.ensure(); bg.setAlpha(down ? 1 : 0.82); c.setScale(down ? 0.9 : 1); this.game.events.emit(EV.TOUCH, { type: 'btn', name, down }); };
-      c.on('pointerdown', (p) => { by = p.id; send(true); });
-      const up = (p) => { if (by === p.id) { by = -1; send(false); } };
-      c.on('pointerup', up); c.on('pointerout', up); this.input.on('pointerup', up); this.input.on('pointerupoutside', up);
-      this.btns.push({ c, name });
-    };
-    mkBtn('shoot', 'SHOOT', 50, 0xdc2626); mkBtn('pass', 'PASS', 40, 0x2563eb);
-    mkBtn('sprint', 'SPRINT', 34, 0xca8a04); mkBtn('switch', 'SWITCH', 28, 0x475569);
+    ['shoot', 'pass', 'sprint'].forEach((n) => this.btns.push(actionButton(this, n)));
 
     this.input.on('pointerdown', (p) => {
-      if (p.x > this.scale.width * 0.5 || this.joyId !== -1 || this.ftPanel.visible) return;
+      if (p.x > this.scale.width * 0.5 || this.joyId !== -1 || this.ftPanel.visible || this.pausePanel.visible) return;
       sfx.ensure(); this.joyId = p.id;
       this.joyBase.setPosition(p.x, p.y).setAlpha(1); this.joyKnob.setPosition(p.x, p.y).setAlpha(1);
     });
@@ -430,8 +463,7 @@ export class UIScene extends Phaser.Scene {
   layoutTouch() {
     if (!this.isTouch) return;
     const { width: w, height: h } = this.scale;
-    const pos = { shoot: [w - 72, h - 84], pass: [w - 170, h - 60], sprint: [w - 150, h - 150], switch: [w - 62, h - 186] };
-    this.btns.forEach(b => b.c.setPosition(pos[b.name][0], pos[b.name][1]));
-    if (this.joyId === -1 && this.joyHome) this.joyHome();
+    this.btns.forEach(b => b.c.setPosition(w - BTN_POS[b.name][0], h - BTN_POS[b.name][1]));
+    if (this.joyId === -1) this.joyHome();
   }
 }

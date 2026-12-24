@@ -1,7 +1,7 @@
 import { FONT, FONT_R } from '../match/config.js';
 import { generateTextures } from '../match/textures.js';
 import { sfx } from '../match/sfx.js';
-import { backdrop, button, goTo, heroPortrait, hex, panel, pressable, preloadArt, topBar } from '../ui/widgets.js';
+import { backdrop, button, goTo, heroPortrait, hex, panel, pressable, topBar } from '../ui/widgets.js';
 import { stage } from '../ui/stage3d.js';
 
 const DRILLS = [
@@ -23,7 +23,6 @@ const cost = (v) => 15 + Math.max(0, v - 45) * 3;
 /** F17's training centre: coach his stats with coins, and play drills to earn stars, coins and stat boosts. */
 export class TrainingScene extends Phaser.Scene {
   constructor() { super('Training'); }
-  preload() { preloadArt(this); }
 
   create() {
     generateTextures(this);
@@ -31,7 +30,7 @@ export class TrainingScene extends Phaser.Scene {
     const gs = GameState.data;
     this.leaving = false; this.input.enabled = true;
     this.cameras.main.fadeIn(140, 5, 8, 16);
-    const bd = backdrop(this);
+    backdrop(this);
     this.topCoins = topBar(this, 'F17 TRAINING CENTRE', 'TRAIN THE HERO   ·   DRILLS   ·   COACHING', gs.coins || 0);
 
     // ── Hero (live 3D, juggling) ──────────────────────────────────────────
@@ -40,7 +39,6 @@ export class TrainingScene extends Phaser.Scene {
     stage.show(this, { x: HX, y: FEET, h: HH, yaw: 0.3, loop: 'juggle', turn: false }).then((ok) => {
       if (!ok || !this.sys.isActive()) return;
       portrait.setVisible(false);
-      if (bd.img) this.tweens.add({ targets: bd.img, alpha: 0, duration: 260 });
     });
     this.add.text(40, 96, 'F17', { fontFamily: FONT, fontSize: '64px', color: '#ffffff', stroke: '#000', strokeThickness: 6 });
     this.ratingT = this.add.text(150, 104, '', { fontFamily: FONT, fontSize: '50px', color: '#fde047', stroke: '#000', strokeThickness: 5 });
@@ -101,7 +99,7 @@ export class TrainingScene extends Phaser.Scene {
       const row = this.add.container(dx + dw / 2, cy + 66 + rh / 2 + i * (rh + 14), items).setSize(rw, rh).setInteractive({ useHandCursor: true });
       pressable(this, row, () => this.go(d.scene), { hover: 1.015, onHover: draw });
     });
-    button(this, dx + dw / 2, cy + ch - 40, 260, 48, 'MAIN MENU', { size: 17, color: 0x1f2937, text: '#ffffff', onClick: () => this.go('Menu') });
+    button(this, dx + dw / 2, cy + ch - 33, 260, 44, 'MAIN MENU', { size: 17, color: 0x1f2937, text: '#ffffff', onClick: () => this.go('Menu') });
     this.toast = this.add.text(W / 2, H - 20, '', { fontFamily: FONT, fontSize: '18px', color: '#fde047', stroke: '#000', strokeThickness: 4 }).setOrigin(0.5, 1).setAlpha(0).setDepth(50);
     this.stars = this.add.particles(0, 0, 'm_star', { speed: { min: 80, max: 240 }, angle: { min: 0, max: 360 }, lifespan: { min: 400, max: 800 }, gravityY: 200, scale: { start: 0.5, end: 0 }, tint: [0xfacc15, 0xffffff], rotate: { min: 0, max: 720 }, blendMode: 'ADD', emitting: false }).setDepth(40);
     if (this.input.keyboard) this.input.keyboard.once('keydown-ESC', () => this.go('Menu'));

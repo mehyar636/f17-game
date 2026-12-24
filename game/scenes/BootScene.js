@@ -22,7 +22,9 @@ class BootScene extends Phaser.Scene {
     this._makeGlow('glow-white', 0xffffff);
     this._makeGlow('glow-red',   0xff3344);
     this._makeDot();
-    this.scene.start('Menu');
+    // wait for the game's own font (at most 3 s) so the first screen never shows a stand-in
+    const fonts = document.fonts ? Promise.all(['600', '700', '800'].map((w) => document.fonts.load(w + ' 40px "Barlow Condensed"')).concat(['500', '700'].map((w) => document.fonts.load(w + ' 20px "Barlow"')))) : Promise.resolve();
+    Promise.race([fonts, new Promise((r) => setTimeout(r, 3000))]).catch(() => {}).then(() => this.scene.start('Menu'));
   }
 
   // ─────────────────────────────────────────────────────────────────────────

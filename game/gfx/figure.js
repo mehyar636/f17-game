@@ -3,6 +3,7 @@
 // football actions (shoot, pass, slide tackle, keeper dive …) layered on the skeleton in character space.
 import * as THREE from 'three';
 import { FBXLoader } from 'three/addons/loaders/FBXLoader.js';
+import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import * as SkeletonUtils from 'three/addons/utils/SkeletonUtils.js';
 
 export { THREE };
@@ -41,6 +42,24 @@ function buildClips(data) {
   return clips;
 }
 
+/** Same look, far less work per frame: share identical points and draw the player in two pieces (head, body) instead of five. */
+function slim(model) {
+  model.traverse((o) => {
+    if (!o.isSkinnedMesh || !Array.isArray(o.material)) return;
+    const g = mergeVertices(o.geometry, 1e-4), old = g.index.array, parts = [[], []];
+    for (const { start, count, materialIndex } of o.geometry.groups) {
+      const out = parts[/head/i.test(o.material[materialIndex].name) ? 1 : 0];
+      for (let i = start; i < start + count; i++) out.push(old[i]);
+    }
+    const mats = [0, 1].map((k) => o.material.find((m) => /head/i.test(m.name) === !!k));
+    if (!mats[0] || !mats[1]) return;
+    g.setIndex(parts[0].concat(parts[1])); g.clearGroups();
+    g.addGroup(0, parts[0].length, 0); g.addGroup(parts[0].length, parts[1].length, 1);
+    o.geometry = g; o.material = mats;
+  });
+  return model;
+}
+
 export function loadModel() {
   if (!modelPromise) {
     const fbx = (u) => new Promise((res, rej) => new FBXLoader().load(u, res, undefined, rej));
@@ -49,7 +68,7 @@ export function loadModel() {
       fbx(DIR + 'player_a.fbx'), fetch(DIR + 'anims.json').then((r) => { if (!r.ok) throw new Error('anims'); return r.json(); }),
       loadImage(DIR + 'a_body.png'), loadImage(DIR + 'a_head.png'),
     ]).then(([model, anims, body, head]) => {
-      lib = { model, clips: buildClips(anims), body, head };
+      lib = { model: slim(model), clips: buildClips(anims), body, head };
       return lib;
     });
     modelPromise.catch(() => { modelPromise = null; });
@@ -64,11 +83,12 @@ export function sharedRenderer() {
   const canvas = document.getElementById('view3d');
   if (!canvas) throw new Error('no #view3d canvas');
   const r = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  const saved = Number(sessionStorage.getItem('f17ratio')) || 9;                 // what this device managed last time
+  r.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2, saved));
   r.outputColorSpace = THREE.SRGBColorSpace;
   r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = 1.12;
-  r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
-  shared = { renderer: r, canvas, owner: null };
+  r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap;
+  shared = { renderer: r, canvas, owner: null, setRatio(v) { r.setPixelRatio(v); sessionStorage.setItem('f17ratio', v.toFixed(2)); } };
   return shared;
 }
 
@@ -162,7 +182,15 @@ function bodyTexture(spec, S) {
         if (v < 0.218 && side < 0.29) { lo = SH; hi = TR; }                               // shorts (+ swoosh)
         else if (v > 0.3 && v < 0.585 && side < 0.275) { lo = SOB; hi = SO; }              // socks (+ bands)
         else { lo = A; hi = B; }                                                           // shirt + sleeves
-        const c = orange ? TR : [lo[0] + (hi[0] - lo[0]) * t, lo[1] + (hi[1] - lo[1]) * t, lo[2] + (hi[2] - lo[2]) * t];
+        let m = t;
+        if (lo === A && !spec.gk && spec.pattern !== 'stripes') {                          // each club's own shirt design, front and back
+          const pv = v < 0.45 ? 0.62 - v : v, cu = v < 0.45 ? 1 - u : u;                       // the back panel lies upside-down
+          m = spec.pattern === 'hoops' ? (Math.floor(pv * 26) % 2 ? 1 : 0)
+            : spec.pattern === 'band' ? (pv > 0.655 && pv < 0.715 ? 1 : 0)
+            : spec.pattern === 'sash' ? (Math.abs((cu - 0.5) * 0.9 + (pv - 0.62)) < 0.03 ? 1 : 0) : 0;
+          if (spec.pattern !== 'plain') hi = TR;
+        }
+        const c = orange ? TR : [lo[0] + (hi[0] - lo[0]) * m, lo[1] + (hi[1] - lo[1]) * m, lo[2] + (hi[2] - lo[2]) * m];
         const k = orange ? 0.7 + L * 0.9 : shade;
         d[i] = Math.min(255, c[0] * k); d[i + 1] = Math.min(255, c[1] * k); d[i + 2] = Math.min(255, c[2] * k);
       }
@@ -172,13 +200,13 @@ function bodyTexture(spec, S) {
     const k = S / 1024, J = css(spec.jersey);
     const ink = lumOf(spec.jersey) > 0.6 ? (lumOf(spec.trim) < 0.5 ? css(spec.trim) : '#111827') : (lumOf(spec.trim) > 0.55 ? css(spec.trim) : '#ffffff');
     const plate = (x, y, w, h, col, rad = 14) => { g.fillStyle = col; g.beginPath(); g.roundRect(x * k, y * k, w * k, h * k, rad * k); g.fill(); };
-    plate(428, 196, 174, 228, J); plate(283, 430, 20, 62, J, 2);
+    if (spec.pattern === 'stripes' || spec.gk) plate(428, 196, 174, 228, J); plate(283, 430, 20, 62, J, 2);
     plate(146, 146, 60, 54, css(spec.shorts), 4); plate(822, 182, 52, 16, css(spec.shorts), 2);
     g.save(); g.translate(515 * k, 310 * k); g.rotate(Math.PI); g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = ink;
     g.font = `800 ${Math.round(150 * k)}px "Barlow Condensed", "Arial Narrow", Arial`; g.fillText(String(spec.num ?? ''), 0, 22 * k);
     if (spec.name) { g.font = `700 ${Math.round(40 * k)}px "Barlow Condensed", "Arial Narrow", Arial`; g.fillText(String(spec.name).slice(0, 10), 0, -84 * k); }
     g.restore();
-    plate(436, 566, 156, 128, J);
+    if (spec.pattern === 'stripes' || spec.gk) plate(436, 566, 156, 128, J);
     g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = ink;
     g.font = `800 ${Math.round(60 * k)}px "Barlow Condensed", "Arial Narrow", Arial`; g.fillText(String(spec.sponsor || 'F17').slice(0, 5), 514 * k, 648 * k);
     g.font = `800 ${Math.round(34 * k)}px "Barlow Condensed", "Arial Narrow", Arial`; g.fillText(String(spec.num ?? ''), 552 * k, 594 * k);
@@ -198,7 +226,7 @@ function headTexture(spec, S) {
         if (v > 0.6 && u < 0.37) continue;                                                 // eyes / mouth interior
         const L = (r + gg + b) / 765, face = u > 0.36 && u < 0.64 && v > 0.17;
         const hair = !face && v < 0.47 && L < 0.5 && r - b < 75;
-        if (hair) { const k = 0.5 + L * (hl > 0.5 ? 2.1 : 1.7); d[i] = Math.min(255, H[0] * k); d[i + 1] = Math.min(255, H[1] * k); d[i + 2] = Math.min(255, H[2] * k); }
+        if (hair) { const k = 0.5 + L * (hl > 0.5 ? 1.35 : 1.7); d[i] = Math.min(255, H[0] * k); d[i + 1] = Math.min(255, H[1] * k); d[i + 2] = Math.min(255, H[2] * k); }
         else if (face && L < 0.42 && v < 0.33 && hl > 0.5) { d[i] = r * 1.5 + 30; d[i + 1] = gg * 1.5 + 22; d[i + 2] = b * 1.4; }   // lighter brows for fair hair
         else { d[i] = r * tint[0]; d[i + 1] = gg * tint[1]; d[i + 2] = b * tint[2]; }
       }
@@ -429,6 +457,8 @@ export class Figure {
       if (p.w <= 0) this.loopPrev = null;
       else { const r = LOOPS[p.name](p.t, this.phase); this.addPose(r.pose, p.w, false); this.addRoot(r.root, p.w, false); }
     }
+    // relaxed arms: the mocap idle holds them out like a mannequin
+    const rest = W.idle * (1 - damp); if (rest > 0.05 && !this.loopName) this.addPose({ LeftArm: [0, 0, -9], RightArm: [0, 0, 9], LeftForeArm: [-10, 0, 0], RightForeArm: [-10, 0, 0] }, rest, false);
     this.stance += ((s.stance || 0) - this.stance) * Math.min(1, 6 * dt);
     if (this.stance > 0.02 && !this.action) { const r = LOOPS.ready(); const w = this.stance * (1 - W.run - W.sprint); this.addPose(r.pose, w, false); this.addRoot(r.root, w, false); }
     this.charge += ((s.charge || 0) - this.charge) * Math.min(1, 12 * dt);

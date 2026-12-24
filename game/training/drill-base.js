@@ -1,3 +1,5 @@
+import { curtain } from '../ui/curtain.js';
+import { button } from '../ui/widgets.js';
 import { BALL_R, CX, CY, EV, FONT, FONT_R, GOAL_W, PITCH_H, PITCH_W, PLAYER_SPEED, PX, PY, SHOT_CHARGE_TIME, SHOT_MAX, SPRINT_MULT, WORLD_H, WORLD_W } from '../match/config.js';
 import { Ball } from '../match/ball.js';
 import { Player } from '../match/player.js';
@@ -33,10 +35,11 @@ export class DrillBase extends Phaser.Scene {
   loop3d(p) { if (this.phase === 'done' && p === this.player) return this.resultStars >= 2 ? 'pump' : this.resultStars === 0 ? 'dejected' : null; return undefined; }
 
   preload() {
-    if (this.textures.exists('m_grass')) return;
-    this.load.image('m_grass', 'game/assets/grass.png');
-    this.load.image('m_crowd', 'game/assets/crowd.png');
-    this.load.image('m_stadium', 'game/assets/stadium.png');
+    this.use3d = !this.force2d && !new URLSearchParams(location.search).has('2d');
+    if (this.use3d || this.textures.exists('m_grass')) return;
+    this.load.image('m_grass', 'game/assets/grass.jpg');
+    this.load.image('m_crowd', 'game/assets/crowd.jpg');
+    this.load.image('m_stadium', 'game/assets/stadium.jpg');
   }
 
   create() {
@@ -45,8 +48,8 @@ export class DrillBase extends Phaser.Scene {
     this.view3d = null; this.props3d = []; this.resultStars = -1;
     this.phase = 'ready'; this.timeLeft = this.cfg.duration; this.score = 0; this.combo = 0; this.best = 0;
     this.charging = false; this.power = 0; this.readyT = 3.4; this.lastCount = 4;
-    this.flashEms = buildStadium(this, { walls: true }).flashEms;
-    buildPitch(this);
+    this.flashEms = [];
+    if (!this.use3d) { this.flashEms = buildStadium(this, { walls: true }).flashEms; buildPitch(this); }
 
     this.player = new Player(this, 0, 9, 'FWD', 17, CX, CY).setIdentity('F17', true);
     this.player.setControlled(true);
@@ -81,7 +84,9 @@ export class DrillBase extends Phaser.Scene {
     if (this.input.keyboard) { this.input.keyboard.on('keydown', wake); this.input.keyboard.on('keydown-ESC', () => this.leave('Training')); }
     this.setup();
     this.camC.x = this.player.x; this.camC.y = this.player.y; cam.centerOn(this.camC.x, this.camC.y);
+    this.waitT = 0; this.waiting = !!this.use3d;
     if (this.use3d) {
+      curtain.show({ title: this.cfg.title, line: this.cfg.tip }); this.events.once('shutdown', () => curtain.remove());
       // the 2D world is parked off-screen; only the HUD (scrollFactor 0) is drawn over the 3D canvas
       cam.removeBounds(); cam.setScroll(-60000, -60000); cam.setBackgroundColor('rgba(0,0,0,0)');
       Object.values(this.fx).forEach((e) => e.setScrollFactor(0).setDepth(HUD - 2));
@@ -92,7 +97,7 @@ export class DrillBase extends Phaser.Scene {
         this.events.once('shutdown', () => { v.destroy(); this.view3d = null; });
       }).catch(fallback);
     }
-    this.vignette = this.hud(this.add.image(0, 0, 'm_vignette').setOrigin(0).setDisplaySize(this.scale.width, this.scale.height), 0, 0, HUD - 1).setAlpha(0.9).setBlendMode(Phaser.BlendModes.MULTIPLY);
+    this.vignette = this.hud(this.add.image(0, 0, 'm_vignette').setOrigin(0).setDisplaySize(this.scale.width, this.scale.height), 0, 0, HUD - 1).setAlpha(0.9).setBlendMode(Phaser.BlendModes.MULTIPLY).setVisible(!this.use3d);
   }
 
   // ─── Hooks (override) ──────────────────────────────────────────────────────
@@ -160,21 +165,24 @@ export class DrillBase extends Phaser.Scene {
     // screen-space graphics: draw in screen px, positioned/scaled through the mapper
     this.hudG = H(this.add.graphics(), 0, 0);
     const g = this.hudG;
-    g.fillStyle(0x000000, 0.6); g.fillRoundedRect(w / 2 - 230, 10, 460, 54, 12);
-    g.fillStyle(0xf1c40f); g.fillRect(w / 2 - 230, 61, 460, 3);
-    g.fillStyle(0x000000, 0.55); g.fillRoundedRect(14, 14, 180, 70, 10); g.fillStyle(0xf1c40f, 0.9); g.fillRect(14, 24, 3, 50);
-    H(this.add.text(0, 0, this.cfg.title, { fontFamily: FONT, fontSize: '22px', color: '#ffffff' }).setOrigin(0.5), w / 2, 24);
-    H(this.add.text(0, 0, this.cfg.tip, { fontFamily: FONT_R, fontSize: '11px', color: 'rgba(255,255,255,0.6)', letterSpacing: 1 }).setOrigin(0, 0.5), w / 2 - 190, 48);
-    this.timerT = H(this.add.text(0, 0, '60', { fontFamily: FONT, fontSize: '30px', color: '#fde047' }).setOrigin(1, 0.5), w / 2 + 215, 36);
-    H(this.add.text(0, 0, 'SCORE', { fontFamily: FONT_R, fontSize: '10px', color: 'rgba(255,255,255,0.55)', letterSpacing: 3 }), 26, 22);
-    this.scoreT = H(this.add.text(0, 0, '0', { fontFamily: FONT, fontSize: '34px', color: '#ffffff' }).setOrigin(0, 0.5), 26, 50);
-    this.starHud = [0, 1, 2].map(i => H(this.add.image(0, 0, 'm_star').setScale(0.4).setTint(0x334155), 120 + i * 24, 50));
-    this.nextT = H(this.add.text(0, 0, '', { fontFamily: FONT_R, fontSize: '10px', color: 'rgba(255,255,255,0.5)' }).setOrigin(0, 0.5), 120, 72);
+    g.fillStyle(0x070b14, 0.94); g.fillRoundedRect(w / 2 - 300, 10, 600, 66, 16);
+    g.lineStyle(1.5, 0xffffff, 0.16); g.strokeRoundedRect(w / 2 - 300, 10, 600, 66, 16);
+    g.fillStyle(0xfacc15); g.fillRoundedRect(w / 2 - 280, 75, 560, 3, 1.5);
+    g.fillStyle(0x070b14, 0.94); g.fillRoundedRect(14, 10, 244, 82, 16);
+    g.lineStyle(1.5, 0xffffff, 0.16); g.strokeRoundedRect(14, 10, 244, 82, 16);
+    H(this.add.text(0, 0, this.cfg.title, { fontFamily: FONT, fontSize: '27px', color: '#ffffff' }).setOrigin(0, 0.5), w / 2 - 278, 30);
+    const tip = H(this.add.text(0, 0, this.cfg.tip, { fontFamily: FONT_R, fontSize: '13px', color: 'rgba(255,255,255,0.85)' }).setOrigin(0, 0.5), w / 2 - 278, 57);
+    tip.setScale(tip.scaleX * Math.min(1, 480 / tip.width));
+    this.timerT = H(this.add.text(0, 0, '60', { fontFamily: FONT, fontSize: '46px', color: '#fde047' }).setOrigin(1, 0.5), w / 2 + 280, 43);
+    H(this.add.text(0, 0, 'SCORE', { fontFamily: FONT_R, fontSize: '12px', color: 'rgba(255,255,255,0.75)', letterSpacing: 2 }), 32, 20);
+    this.scoreT = H(this.add.text(0, 0, '0', { fontFamily: FONT, fontSize: '42px', color: '#ffffff' }).setOrigin(0, 0.5), 32, 60);
+    this.starHud = [0, 1, 2].map(i => H(this.add.image(0, 0, 'm_star').setScale(0.55).setTint(0x475569), 148 + i * 36, 40));
+    this.nextT = H(this.add.text(0, 0, '', { fontFamily: FONT_R, fontSize: '12px', color: 'rgba(255,255,255,0.75)' }).setOrigin(0, 0.5), 134, 72);
     this.powG = H(this.add.graphics(), 0, 0).setVisible(false);
     this.praiseT = H(this.add.text(0, 0, '', { fontFamily: FONT, fontSize: '44px', color: '#fde047', stroke: '#1a1200', strokeThickness: 7 }).setOrigin(0.5), w / 2, h * 0.24).setAlpha(0);
     this.praiseSub = H(this.add.text(0, 0, '', { fontFamily: FONT_R, fontSize: '13px', color: '#ffffff', letterSpacing: 3, stroke: '#000', strokeThickness: 3 }).setOrigin(0.5), w / 2, h * 0.24 + 34).setAlpha(0);
     this.countT = H(this.add.text(0, 0, '3', { fontFamily: FONT, fontSize: '140px', color: '#ffffff', stroke: '#000', strokeThickness: 10 }).setOrigin(0.5), w / 2, h / 2, HUD + 1);
-    const back = H(this.add.text(0, 0, 'X  QUIT', { fontFamily: FONT, fontSize: '18px', color: '#ffffff', backgroundColor: 'rgba(0,0,0,0.55)', padding: { x: 14, y: 10 } }).setOrigin(1, 0), w - 14, 14).setInteractive({ useHandCursor: true });
+    const back = H(this.add.text(0, 0, 'QUIT', { fontFamily: FONT, fontSize: '22px', color: '#ffffff', backgroundColor: 'rgba(7,11,20,0.9)', padding: { x: 24, y: 14 } }).setOrigin(1, 0), w - 14, 12).setInteractive({ useHandCursor: true });
     back.on('pointerup', () => this.leave('Training'));
     if (!this.isTouch) H(this.add.text(0, 0, this.cfg.keys || 'WASD  move    SHIFT  sprint    SPACE (hold)  shoot    X  pass    ESC  quit', { fontFamily: FONT_R, fontSize: '11px', color: 'rgba(255,255,255,0.42)' }).setOrigin(0.5, 1), w / 2, h - 8);
     this.updateStarHud();
@@ -182,7 +190,7 @@ export class DrillBase extends Phaser.Scene {
 
   updateStarHud() {
     const th = this.cfg.thresholds;
-    this.starHud.forEach((s, i) => s.setTint(this.score >= th[i] ? 0xfacc15 : 0x334155));
+    this.starHud.forEach((s, i) => s.setTint(this.score >= th[i] ? 0xfacc15 : 0x475569));
     const next = th.find(t => this.score < t);
     this.nextT.setText(next ? `NEXT ★ AT ${next}` : 'MAX STARS!');
   }
@@ -202,6 +210,12 @@ export class DrillBase extends Phaser.Scene {
   update(_t, delta) {
     const raw = Math.min(delta / 1000, 0.034);
     this.controls.update(raw);
+    if (this.waiting) {
+      this.waitT += delta / 1000;
+      if (this.view3d) { this.view3d.update(raw); curtain.progress(this.view3d.progress); }
+      if (!(this.view3d && this.view3d.crowd && this.waitT > 0.8) && this.waitT < 15) return;
+      this.waiting = false; curtain.hide();
+    }
     if (this.hitStop > 0) { this.hitStop -= raw; if (this.view3d) this.view3d.update(0); return; }
     const dt = raw;
 
@@ -315,35 +329,26 @@ export class DrillBase extends Phaser.Scene {
     const items = [];
     items.push(this.add.rectangle(0, 0, w * 2.2, h * 2.2, 0x000000, 0.72).setInteractive());
     const card = this.add.graphics();
-    card.fillStyle(0x0b1220, 0.98); card.fillRoundedRect(-260, -200, 520, 400, 20);
-    card.lineStyle(2, col, 0.9); card.strokeRoundedRect(-260, -200, 520, 400, 20);
-    card.fillStyle(col); card.fillRoundedRect(-260, -200, 520, 6, { tl: 20, tr: 20, bl: 0, br: 0 });
+    card.fillStyle(0x0b1220, 0.98); card.fillRoundedRect(-320, -260, 640, 520, 26);
+    card.fillStyle(col, 0.16); card.fillRoundedRect(-320, -260, 640, 230, { tl: 26, tr: 26, bl: 0, br: 0 });
+    card.lineStyle(2.5, col, 0.9); card.strokeRoundedRect(-320, -260, 640, 520, 26);
+    card.fillStyle(0xffffff, 0.06); [-1, 0, 1].forEach(k => card.fillRoundedRect(k * 200 - 94, 72, 188, 66, 12));
     items.push(card);
-    items.push(this.add.text(0, -174, this.cfg.title, { fontFamily: FONT_R, fontSize: '13px', color: 'rgba(255,255,255,0.6)', letterSpacing: 6 }).setOrigin(0.5));
-    const stars = [0, 1, 2].map(i => this.add.image(-70 + i * 70, -120, 'm_star').setScale(1.1).setTint(0x334155));
+    const T = (x, y, str, size, color, o = {}) => { const t = this.add.text(x, y, str, { fontFamily: o.r ? FONT_R : FONT, fontSize: size + 'px', color, ...(o.s ? { stroke: '#000', strokeThickness: o.s } : {}), ...(o.r ? { letterSpacing: 2 } : {}) }).setOrigin(0.5); items.push(t); return t; };
+    T(0, -230, this.cfg.title, 16, 'rgba(255,255,255,0.75)', { r: 1 });
+    const stars = [0, 1, 2].map(i => this.add.image(-92 + i * 92, i === 1 ? -170 : -160, 'm_star').setScale(1.4).setTint(0x334155));
     items.push(...stars);
-    items.push(this.add.text(0, -62, r.stars === 3 ? 'PERFECT!' : r.stars === 2 ? 'GREAT WORK!' : r.stars === 1 ? 'GOOD JOB!' : 'KEEP PRACTISING!', { fontFamily: FONT, fontSize: '40px', color: '#' + col.toString(16).padStart(6, '0'), stroke: '#000', strokeThickness: 4 }).setOrigin(0.5));
-    items.push(this.add.text(0, -14, String(this.score), { fontFamily: FONT, fontSize: '54px', color: '#ffffff' }).setOrigin(0.5));
-    items.push(this.add.text(0, 24, r.isBest ? 'NEW BEST SCORE!' : `BEST: ${r.best}`, { fontFamily: FONT_R, fontSize: '12px', color: r.isBest ? '#fde047' : 'rgba(255,255,255,0.5)', letterSpacing: 3 }).setOrigin(0.5));
-    items.push(this.add.image(-110, 62, 'm_coin').setScale(0.55));
-    items.push(this.add.text(-94, 62, `+${r.coins} COINS`, { fontFamily: FONT, fontSize: '18px', color: '#fde047' }).setOrigin(0, 0.5));
-    items.push(this.add.text(40, 62, `+${r.xp} XP`, { fontFamily: FONT, fontSize: '18px', color: '#86efac' }).setOrigin(0, 0.5));
-    items.push(this.add.text(0, 96, r.statLines.length ? r.statLines.join('     ') : 'EARN 2 STARS TO BOOST A STAT', { fontFamily: FONT, fontSize: '15px', color: r.statLines.length ? '#60a5fa' : 'rgba(255,255,255,0.45)' }).setOrigin(0.5));
-    const mkBtn = (x, label, color, tc, cb) => {
-      const bg = this.add.graphics(); bg.fillStyle(color); bg.fillRoundedRect(-100, -26, 200, 52, 26);
-      const t = this.add.text(0, 0, label, { fontFamily: FONT, fontSize: '15px', color: tc }).setOrigin(0.5);
-      const c = this.add.container(x, 156, [bg, t]).setSize(212, 56).setInteractive({ useHandCursor: true })
-        .on('pointerdown', () => { sfx.ensure(); c.setScale(0.94); }).on('pointerup', () => { c.setScale(1); cb(); })
-        .on('pointerover', () => c.setScale(1.05)).on('pointerout', () => c.setScale(1));
-      return c;
-    };
-    items.push(mkBtn(-110, 'TRY AGAIN', 0x22c55e, '#04170a', () => { sfx.click(); this.scene.restart(); }));
-    items.push(mkBtn(110, 'TRAINING', 0x1f2937, '#ffffff', () => this.leave('Training')));
+    T(0, -74, r.stars === 3 ? 'PERFECT!' : r.stars === 2 ? 'GREAT WORK!' : r.stars === 1 ? 'GOOD JOB!' : 'KEEP PRACTISING!', 52, r.stars === 3 ? '#fde047' : r.stars ? '#4ade80' : '#cbd5e1', { s: 6 });
+    T(0, 6, String(this.score), 68, '#ffffff');
+    T(0, 50, r.isBest ? 'NEW BEST SCORE!' : `BEST: ${r.best}`, 14, r.isBest ? '#fde047' : 'rgba(255,255,255,0.7)', { r: 1 });
+    [['COINS', `+${r.coins}`, '#fde047'], ['XP', `+${r.xp}`, '#86efac'], ['SKILL', r.statLines.length ? r.statLines.join('  ') : '2 STARS', r.statLines.length ? '#93c5fd' : 'rgba(255,255,255,0.45)']].forEach(([l, v, c], i) => { const t = T(-200 + i * 200, 94, v, i === 2 ? 19 : 28, c); t.setScale(Math.min(1, 172 / t.width)); T(-200 + i * 200, 122, l, 12, 'rgba(255,255,255,0.7)', { r: 1 }); });
+    items.push(button(this, -145, 200, 270, 60, 'TRY AGAIN', { size: 26, onClick: () => this.scene.restart() }));
+    items.push(button(this, 145, 200, 270, 60, 'TRAINING', { size: 24, color: 0x334155, text: '#ffffff', onClick: () => this.leave('Training') }));
     // one container centred on screen, mapped through the zoom
     const panel = this.hud(this.add.container(0, 0, items), w / 2, h / 2, D).setAlpha(0);
     this.tweens.add({ targets: panel, alpha: 1, duration: 350 });
     sfx.result(r.stars >= 2);
-    stars.forEach((s, i) => { if (i < r.stars) this.time.delayedCall(600 + i * 350, () => { s.setTint(0xfacc15); this.tweens.add({ targets: s, scale: { from: 2, to: 1.2 }, angle: { from: -30, to: 0 }, duration: 380, ease: 'Back.out' }); sfx.star(); }); });
+    stars.forEach((s, i) => { if (i < r.stars) this.time.delayedCall(600 + i * 350, () => { s.setTint(0xfacc15); this.tweens.add({ targets: s, scale: { from: 2.4, to: 1.5 }, angle: { from: -30, to: 0 }, duration: 380, ease: 'Back.out' }); sfx.star(); }); });
     if (this.input.keyboard) this.input.keyboard.once('keydown-ENTER', () => this.scene.restart());
   }
 

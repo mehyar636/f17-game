@@ -59,7 +59,7 @@ export class ShootDrill extends DrillBase {
   }
 
   onPass(dx, dy) { this.onShoot(0.55, dy); void dx; }
-  cam3d() { const p = this.player; return { x: p.x * 0.5 + GOAL_X * 0.5, y: p.y * 0.6 + CY * 0.4, dist: 29, h: 11 }; }
+  cam3d() { const p = this.player; return { x: p.x * 0.42 + GOAL_X * 0.58, y: p.y * 0.55 + CY * 0.45, dist: 31, h: 11.5, side: 7 }; }
   onBallOut() { this.endShot(0, this.ball.z >= 105 && Math.abs(this.ball.y - CY) < GOAL_W / 2 ? 'OVER THE BAR!' : 'WIDE!'); }
 
   endShot(points, label, x, y) {

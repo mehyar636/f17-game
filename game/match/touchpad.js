@@ -1,9 +1,6 @@
-import { EV, FONT } from './config.js';
+import { EV } from './config.js';
 import { sfx } from './sfx.js';
-
-const COLORS = { shoot: 0xdc2626, pass: 0x2563eb, sprint: 0xca8a04, switch: 0x475569 };
-const SIZES = { shoot: 50, pass: 40, sprint: 34, switch: 28 };
-const LABELS = { shoot: 'SHOOT', pass: 'PASS', sprint: 'SPRINT', switch: 'SWITCH' };
+import { BTN_POS, actionButton } from '../ui/buttons.js';
 
 /**
  * Virtual joystick (left half) + action buttons (right) that emit EV.TOUCH, consumed by Controls.
@@ -17,20 +14,12 @@ export class TouchPad {
   constructor(scene, buttons = ['shoot', 'pass', 'sprint'], depth = 20000, opts = {}) {
     this.scene = scene; this.joyId = -1; this.btns = [];
     this.map = opts.map || ((x, y) => ({ x, y })); this.k = opts.scale || 1;
-    this.joyBase = scene.add.circle(0, 0, 58, 0xffffff, 0.18).setStrokeStyle(2, 0xffffff, 0.35).setScrollFactor(0).setDepth(depth).setScale(this.k);
-    this.joyKnob = scene.add.circle(0, 0, 26, 0xffffff, 0.5).setScrollFactor(0).setDepth(depth).setScale(this.k);
+    this.joyBase = scene.add.circle(0, 0, 62, 0x070b14, 0.38).setStrokeStyle(3, 0xffffff, 0.5).setScrollFactor(0).setDepth(depth).setScale(this.k);
+    this.joyKnob = scene.add.circle(0, 0, 29, 0xffffff, 0.8).setStrokeStyle(4, 0x000000, 0.15).setScrollFactor(0).setDepth(depth).setScale(this.k);
+    this.ups = [];
     buttons.forEach(name => {
-      const r = SIZES[name];
-      const bg = scene.add.circle(0, 0, r, COLORS[name], 0.82).setStrokeStyle(3, 0xffffff, 0.5);
-      const t = scene.add.text(0, 0, LABELS[name], { fontFamily: FONT, fontSize: `${Math.round(r * 0.42)}px`, color: '#ffffff' }).setOrigin(0.5);
-      const c = scene.add.container(0, 0, [bg, t]).setSize(r * 2, r * 2).setInteractive(new Phaser.Geom.Circle(r, r, r + 14), Phaser.Geom.Circle.Contains).setScrollFactor(0).setDepth(depth).setScale(this.k);
-      let by = -1;
-      const send = (down) => { sfx.ensure(); bg.setAlpha(down ? 1 : 0.82); c.setScale((down ? 0.9 : 1) * this.k); scene.game.events.emit(EV.TOUCH, { type: 'btn', name, down }); };
-      c.on('pointerdown', (p) => { by = p.id; send(true); });
-      const up = (p) => { if (by === p.id) { by = -1; send(false); } };
-      c.on('pointerup', up); c.on('pointerout', up); scene.input.on('pointerup', up); scene.input.on('pointerupoutside', up);
-      this.ups = this.ups || []; this.ups.push(up);
-      this.btns.push({ c, name });
+      const b = actionButton(scene, name, this.k); b.c.setScrollFactor(0).setDepth(depth);
+      this.ups.push(b.up); this.btns.push(b);
     });
     this.onDown = (p) => {
       if (p.x > scene.scale.width * 0.5 || this.joyId !== -1 || this.locked) return;
@@ -69,8 +58,7 @@ export class TouchPad {
 
   layout() {
     const { width: w, height: h } = this.scene.scale;
-    const pos = { shoot: [w - 72, h - 84], pass: [w - 170, h - 60], sprint: [w - 150, h - 150], switch: [w - 62, h - 186] };
-    this.btns.forEach(b => { const q = this.map(pos[b.name][0], pos[b.name][1]); b.c.setPosition(q.x, q.y); });
+    this.btns.forEach(b => { const q = this.map(w - BTN_POS[b.name][0], h - BTN_POS[b.name][1]); b.c.setPosition(q.x, q.y); });
     if (this.joyId === -1) this.home();
   }
 

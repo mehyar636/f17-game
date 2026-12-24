@@ -118,29 +118,15 @@ export function panel(scene, x, y, w, h, { accent = false, alpha = 0.8, radius =
   g.fillStyle(0x0b1220, alpha); g.fillRoundedRect(x, y, w, h, radius);
   g.fillStyle(0xffffff, 0.04); g.fillRoundedRect(x, y, w, Math.min(h, 90), { tl: radius, tr: radius, bl: 0, br: 0 });
   g.lineStyle(1.5, 0xffffff, 0.14); g.strokeRoundedRect(x, y, w, h, radius);
-  if (accent) { g.fillStyle(0xf1c40f); g.fillRoundedRect(x, y, w, 5, { tl: radius, tr: radius, bl: 0, br: 0 }); }
+  if (accent) { g.fillStyle(0xf1c40f); g.fillRoundedRect(x + radius, y - 1, w - radius * 2, 4, 2); }
   return g;
 }
 
-/** Queue the shared menu artwork (call from a scene's preload). */
-export function preloadArt(scene) {
-  if (!scene.textures.exists('m_stadium')) scene.load.image('m_stadium', 'game/assets/stadium.png');
-}
-
-/** Night-stadium photo backdrop with a slow drift. Returns { img } so the 3D stage can take over from the photo. */
+/** Stadium photo and shading behind a menu. They live in the page (index.html), so they reach the edges of any screen. */
 export function backdrop(scene) {
-  const { width: W, height: H } = scene.scale;
-  let img = null;
-  if (scene.textures.exists('m_stadium')) {
-    img = scene.add.image(W / 2, H / 2 - 20, 'm_stadium').setTint(0x7c8596);
-    const sc = Math.max(W / img.width, H / img.height) * 1.1;
-    img.setScale(sc);
-    scene.tweens.add({ targets: img, scale: sc * 1.07, x: W / 2 + 18, duration: 16000, yoyo: true, repeat: -1, ease: 'Sine.inOut' });
-  }
-  const g = scene.add.graphics();
-  g.fillGradientStyle(0x050810, 0x050810, 0x050810, 0x050810, 0.95, 0.95, 0, 0); g.fillRect(0, 0, W, 190);
-  g.fillGradientStyle(0x050810, 0x050810, 0x050810, 0x050810, 0, 0, 0.96, 0.96); g.fillRect(0, H - 150, W, 150);
-  return { img, g };
+  document.body.classList.add('menu');
+  const shade = document.getElementById('shade'); if (shade) shade.classList.add('flat');
+  scene.events.once('shutdown', () => document.body.classList.remove('menu'));
 }
 
 /** Shared top bar: logo, title, coins. */

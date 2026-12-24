@@ -24,10 +24,9 @@ async function init() {
     key.castShadow = true; key.shadow.mapSize.set(1024, 1024);
     const c = key.shadow.camera; c.left = -4; c.right = 4; c.top = 5; c.bottom = -3; c.near = 1; c.far = 30;
     // stadium photo behind, cover-fitted to the 16:9 viewport
-    new THREE.TextureLoader().load('game/assets/stadium.png', (t) => {
-      t.colorSpace = THREE.SRGBColorSpace; const a = (16 / 9) / (t.image.width / t.image.height);
-      t.repeat.set(Math.min(1, a) * 0.94, Math.min(1, 1 / a) * 0.94); t.offset.set((1 - t.repeat.x) / 2, (1 - t.repeat.y) / 2);
-      st.bg = t; scene.background = t;
+    new THREE.TextureLoader().load('game/assets/stadium.jpg', (t) => {
+      t.colorSpace = THREE.SRGBColorSpace;
+      st.bg = t; st.fit = false; scene.background = t;
     });
     const hero = new Figure(gltf, specFor(F17_KIT, 9, { num: 17, name: 'F17', height: 1, texSize: 1024, sponsor: 'F17', ...HERO_LOOK }));
     const pivot = new THREE.Group(); pivot.add(hero.root); scene.add(pivot);
@@ -55,7 +54,13 @@ function frame(dt) {
   const game = s.cfg.scene.game, rect = game.canvas.getBoundingClientRect(), r = s.sr.renderer;
   const W = window.innerWidth, H = window.innerHeight;
   if (s.w !== W || s.h !== H) { s.w = W; s.h = H; r.setSize(W, H, false); }
-  r.setViewport(rect.left, H - rect.bottom, rect.width, rect.height); r.setScissor(rect.left, H - rect.bottom, rect.width, rect.height); r.setScissorTest(true);
+  // fill the window; the lens widens so the hero still lines up with the 16:9 board
+  const fov = 2 * Math.atan(Math.tan((FOV / 2) * Math.PI / 180) * H / rect.height) * 180 / Math.PI, asp = W / H;
+  if (Math.abs(s.cam.fov - fov) > 0.01 || Math.abs(s.cam.aspect - asp) > 0.001) {
+    s.cam.fov = fov; s.cam.aspect = asp; s.cam.updateProjectionMatrix(); s.fit = false;
+  }
+  if (s.bg && !s.fit) { s.fit = true; const a = asp / (s.bg.image.width / s.bg.image.height); s.bg.repeat.set(Math.min(1, a) * 0.94, Math.min(1, 1 / a) * 0.94); s.bg.offset.y = (1 - s.bg.repeat.y) / 2; }
+  r.setViewport(0, 0, W, H); r.setScissorTest(false);
   const c = s.cfg, sway = c.turn === false ? 0 : Math.sin(s.t * 0.5) * 0.4;
   s.yaw += ((c.yaw || 0) + sway + (s.spin || 0) - s.yaw) * Math.min(1, 5 * dt);
   if (s.spin) s.spin *= Math.pow(0.02, dt);
@@ -77,13 +82,13 @@ export const stage = {
     try { await init(); } catch (e) { return false; }
     if (my !== token || !scene.sys.isActive()) return false;
     const s = st, k = HV / 720, size = cfg.h * k;
-    s.cfg = { ...cfg, scene }; s.sr.owner = stage;
+    s.cfg = { ...cfg, scene }; s.sr.owner = stage; s.sr.renderer.toneMappingExposure = 1.12; s.w = 0;
     s.pivot.position.set((cfg.x - 640) * k, (360 - cfg.y) * k, 0);
     s.pivot.scale.setScalar(size);
     s.disc.scale.setScalar(1.5); s.shadow.scale.setScalar(3);
     s.ball.visible = cfg.ball !== false;
     s.hero.setLoop(cfg.loop || null); s.hero.action = null;
-    s.sr.canvas.style.display = 'block';
+    s.sr.canvas.style.display = 'block'; document.getElementById('shade')?.classList.remove('flat');
     const tick = (_t, d) => frame(Math.min(0.05, d / 1000));
     scene.events.on('update', tick);
     scene.events.once('shutdown', () => { scene.events.off('update', tick); if (s.cfg && s.cfg.scene === scene) stage.hide(); });

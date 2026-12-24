@@ -23,7 +23,7 @@ export const TIERS = [
     ],
   },
   {
-    id: 'u17', name: 'U17 LEAGUE', short: 'U17', difficulty: 'rookie', mood: 'night', f17: 'F17 U17',
+    id: 'u17', name: 'U17 LEAGUE', short: 'U17', difficulty: 'junior', mood: 'night', f17: 'F17 U17',
     blurb: 'Faster rivals under the lights.',
     teams: [
       T('cityyouth', 'CITY YOUTH', 'CTY', kit(0x38bdf8, 0xbae6fd, 0x0c4a6e, 0xffffff, 0x38bdf8, 'plain'), 0.45),

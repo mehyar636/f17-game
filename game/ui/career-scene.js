@@ -3,7 +3,7 @@ import { generateTextures } from '../match/textures.js';
 import { sfx } from '../match/sfx.js';
 import { TIERS, squadNames, teamById, teamsOf } from '../data/teams.js';
 import { ensureCareer, finishSeason, nextFixture, position, ROUNDS, seasonOver, sortedTable } from '../career/league.js';
-import { preloadArt, backdrop, button, crest, goTo, panel, topBar } from './widgets.js';
+import { backdrop, button, crest, goTo, panel, topBar } from './widgets.js';
 
 const ord = (n) => n + (['th', 'st', 'nd', 'rd'][n % 10 > 3 || (n % 100 > 10 && n % 100 < 14) ? 0 : n % 10]);
 
@@ -11,7 +11,6 @@ const ord = (n) => n + (['th', 'st', 'nd', 'rd'][n % 10 > 3 || (n % 100 > 10 && 
 export class CareerScene extends Phaser.Scene {
   constructor() { super('Career'); }
 
-  preload() { preloadArt(this); }
 
   create() {
     generateTextures(this);
@@ -19,7 +18,6 @@ export class CareerScene extends Phaser.Scene {
     const c = ensureCareer(GameState);
     const tier = TIERS[c.tier], top = c.tier === TIERS.length - 1;
     const { width: W, height: H } = this.scale;
-    this.cameras.main.setBackgroundColor('#050810');
     this.leaving = false; this.input.enabled = true;
     this.cameras.main.fadeIn(140, 5, 8, 16);
     backdrop(this);
@@ -91,7 +89,7 @@ export class CareerScene extends Phaser.Scene {
         this.add.text(fxX + fw / 2, ly + 468 + i * 24, `${hT.short}  ${m.gh} - ${m.ga}  ${aT.short}`, { fontFamily: FONT, fontSize: '17px', color: mine ? '#fde047' : 'rgba(255,255,255,0.8)' }).setOrigin(0.5);
       });
     }
-    button(this, fxX + fw / 2, ly + lh - 44, fw - 44, 46, 'MAIN MENU', { size: 17, color: 0x1f2937, text: '#ffffff', onClick: () => this.go('Menu') });
+    button(this, fxX + fw / 2, ly + lh - 34, fw - 44, 44, 'MAIN MENU', { size: 17, color: 0x1f2937, text: '#ffffff', onClick: () => this.go('Menu') });
     this.input.keyboard && this.input.keyboard.once('keydown-ESC', () => this.go('Menu'));
 
     if (seasonOver(c)) this.time.delayedCall(500, () => this.seasonEnd(c, tier, top));
@@ -107,7 +105,7 @@ export class CareerScene extends Phaser.Scene {
     const g = this.add.graphics();
     g.fillStyle(0x0b1220, 0.98); g.fillRoundedRect(-300, -210, 600, 420, 22);
     g.lineStyle(3, col, 1); g.strokeRoundedRect(-300, -210, 600, 420, 22);
-    g.fillStyle(col); g.fillRoundedRect(-300, -210, 600, 8, { tl: 22, tr: 22, bl: 0, br: 0 });
+    g.fillStyle(col); g.fillRoundedRect(-278, -211, 556, 4, 2);
     items.push(g);
     items.push(this.add.text(0, -170, `${tier.name}   ·   SEASON ${c.season}`, { fontFamily: FONT_R, fontSize: '12px', color: 'rgba(255,255,255,0.6)', letterSpacing: 5 }).setOrigin(0.5));
     items.push(this.add.text(0, -104, champion ? 'CHAMPIONS!' : promoted ? 'PROMOTED!' : pos === 1 ? 'LEAGUE WINNERS!' : 'SEASON OVER', { fontFamily: FONT, fontSize: '64px', color: good ? '#fde047' : '#ffffff', stroke: '#000', strokeThickness: 6 }).setOrigin(0.5));

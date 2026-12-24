@@ -1,3 +1,4 @@
+import { curtain } from '../ui/curtain.js';
 import {
   AWAY, BALL_R, BOX_H, BOX_W, CIRCLE_R, CONTROL_RADIUS, CX, CY, DIFFICULTY, DRIBBLE_OFFSET, EV, FORMATION,
   GOAL_D, GOAL_W, HOME, KIDS, MARGIN, OBJECTIVE_POOL, PASS_SPEED, PEN_SPOT, PITCH_H, PITCH_W, PLAYER_SPEED,
@@ -32,6 +33,7 @@ export class MatchScene extends Phaser.Scene {
 
   kick(p, dx, dy, speed, lift = 0) {
     this.ball.lastTouch = p;
+    for (const q of this.players) if (q.isGK) q.lastSaveT = null;
     this.ball.kick(dx, dy, speed, lift);
     p.kickCooldown = 0.38;
     p.triggerKick(speed > 780 || lift > 200 ? 'shoot' : 'pass');
@@ -42,11 +44,11 @@ export class MatchScene extends Phaser.Scene {
 
   passTo(p, mate) {
     const d = dist(p, mate);
-    const t = d / PASS_SPEED;
+    const t = d / (PASS_SPEED * 1.25);
     const err = p.controlled ? (1 - this.user.passing) * 30 : 0;
     const tx = mate.x + mate.vx * t * 0.75 + (Math.random() - 0.5) * err;
     const ty = mate.y + mate.vy * t * 0.75 + (Math.random() - 0.5) * err;
-    this.kick(p, tx - p.x, ty - p.y, Phaser.Math.Clamp(d * 1.5, 380, 740), 0);
+    this.kick(p, tx - p.x, ty - p.y, Phaser.Math.Clamp(d * 1.9, 470, 880), 0);
     this.receiver = mate;
     mate.decisionT = 0;
     if (p.controlled) this.pendingPass = { to: mate, t: 3 };
@@ -103,7 +105,8 @@ export class MatchScene extends Phaser.Scene {
   }
 
   // ─── Setup ────────────────────────────────────────────────────────────────
-  init() {
+  init(data) {
+    this.use2d = !!(data && data.force2d) || new URLSearchParams(location.search).has('2d');
     const career = ensureCareer(GS());
     const gs = GS().data;
     this.tier = TIERS[career.tier];
@@ -112,6 +115,7 @@ export class MatchScene extends Phaser.Scene {
     this.friendly = !fx;                                   // season finished → friendly, nothing recorded
     this.opp = fx ? fx.opp : teams[1 + Math.floor(Math.random() * (teams.length - 1))];
     this.matchday = fx ? fx.round + 1 : 0;
+    this.home = teams[0];
     setTeams(teams[0], this.opp);
     const level = DIFFICULTY[gs.difficulty] ? gs.difficulty : 'rookie';
     this.diffBase = { ...DIFFICULTY[level] };
@@ -141,7 +145,7 @@ export class MatchScene extends Phaser.Scene {
   }
 
   preload() {
-    if (this.textures.exists('m_grass')) return;
+    if (!this.use2d || this.textures.exists('m_grass')) return;     // the 3D view draws its own stadium
     const { width: w, height: h } = this.scale;
     const t = this.add.text(w / 2, h / 2 - 30, 'LOADING STADIUM', { fontFamily: 'Arial Black', fontSize: '18px', color: '#f1c40f', letterSpacing: 4 }).setOrigin(0.5);
     const bar = this.add.graphics();
@@ -151,9 +155,9 @@ export class MatchScene extends Phaser.Scene {
       bar.fillStyle(0x22c55e); bar.fillRoundedRect(w / 2 - 130, h / 2, Math.max(8, 260 * v), 8, 4);
     });
     this.load.on('complete', () => { t.destroy(); bar.destroy(); });
-    this.load.image('m_grass', 'game/assets/grass.png');
-    this.load.image('m_crowd', 'game/assets/crowd.png');
-    this.load.image('m_stadium', 'game/assets/stadium.png');
+    this.load.image('m_grass', 'game/assets/grass.jpg');
+    this.load.image('m_crowd', 'game/assets/crowd.jpg');
+    this.load.image('m_stadium', 'game/assets/stadium.jpg');
   }
 
   create() {
@@ -171,8 +175,8 @@ export class MatchScene extends Phaser.Scene {
     this.aim3d = { on: false, x: 0, y: 0, dx: 1, dy: 0, power: 0 };
     this.hintsShown = 0; this.hintCool = 0; this.rubberT = 6; this.coinsEarned = 0;
 
-    this.flashEms = buildStadium(this, { walls: this.kids.walls, mood: this.tier.mood }).flashEms;
-    buildPitch(this);
+    this.flashEms = [];
+    if (this.use2d) { this.flashEms = buildStadium(this, { walls: this.kids.walls, mood: this.tier.mood }).flashEms; buildPitch(this); }
     const oppNames = squadNames(this.opp);
     for (let team = 0; team < 2; team++) {
       const d = this.attackDir(team);
@@ -222,15 +226,16 @@ export class MatchScene extends Phaser.Scene {
 
     // 3D broadcast view (loaded on demand; the 2D view stays as the fallback)
     this.view3d = null;
-    if (!new URLSearchParams(location.search).has('2d')) {
+    if (!this.use2d) {
       this.cameras.main.setVisible(false);
+      const fallback = (e) => { console.warn('3D view unavailable, using 2D:', e); if (this.sys.isActive()) this.scene.restart({ force2d: true }); };
       import('./view3d.js').then(({ View3D }) => {
         if (!this.sys.isActive()) return;
         const v = new View3D(this);
         this.view3d = v;
-        v.loaded.catch((e) => { console.warn('3D players unavailable, using 2D:', e); v.destroy(); this.view3d = null; this.cameras.main.setVisible(true); });
         this.events.once('shutdown', () => { v.destroy(); this.view3d = null; });
-      }).catch((e) => { console.warn('3D view unavailable, using 2D:', e); this.cameras.main.setVisible(true); });
+        v.loaded.catch(fallback);
+      }).catch(fallback);
     }
 
     const wake = () => sfx.ensure();
@@ -240,7 +245,7 @@ export class MatchScene extends Phaser.Scene {
     if (!this.scene.isActive('UI')) this.scene.launch('UI');
     else this.scene.get('UI').events.emit('reset');
 
-    const onRestart = () => this.scene.restart();
+    const onRestart = () => this.scene.restart({});
     const onMenu = (key) => { this.scene.stop('UI'); this.scene.start(key || 'Menu'); };
     this.game.events.on(EV.RESTART, onRestart);
     this.game.events.on(EV.MENU, onMenu);
@@ -256,6 +261,11 @@ export class MatchScene extends Phaser.Scene {
       this.game.events.emit(EV.STARS, 0, 0);
       this.game.events.emit(EV.POWERUP, null);
     });
+    this.waitT = 0; this.waiting = !this.use2d;            // 3D: a versus card covers the build-up, and the match waits for it
+    if (this.waiting) {
+      curtain.show({ teams: [this.home, this.opp], line: this.friendly ? 'FRIENDLY MATCH' : `${this.tier.name}   ·   MATCHDAY ${this.matchday} OF 5` });
+      this.events.once('shutdown', () => curtain.remove());
+    }
     this.kickoff(HOME, 'KICK OFF');
   }
 
@@ -271,6 +281,7 @@ export class MatchScene extends Phaser.Scene {
 
   // ─── Flow ─────────────────────────────────────────────────────────────────
   kickoff(team, label) {
+    this.tape = []; this.tapeTail = 0;
     this.state = 'kickoff'; this.stateT = 1.4;
     this.restartLock = null; this.receiver = null; this.charging = false; this.power = 0;
     this.pendingPass = null; this.combo = 0; this.ball.fire = false; this.showTarget(false);
@@ -290,12 +301,13 @@ export class MatchScene extends Phaser.Scene {
     if (this.userTeam === team) this.setControlled(kicker);
     else this.setControlled(this.players.find(p => p.team === this.userTeam && p.idx === 6));
     this.camC.x = CX; this.camC.y = CY;
-    if (!this.introDone) {
+    if (this.waiting) this.stateT = 99;
+    else if (!this.introDone) {
       this.introDone = true;
-      this.stateT = 3.2;
+      this.stateT = 2.6;
       const sub = this.friendly ? 'FRIENDLY MATCH' : `${this.tier.name}   ·   MATCHDAY ${this.matchday} OF 5`;
       this.time.delayedCall(80, () => this.game.events.emit(EV.INTRO, { away: this.awayName, sub }));
-      this.time.delayedCall(2600, () => sfx.whistle(1));
+      this.time.delayedCall(2100, () => sfx.whistle(1));
     } else {
       this.game.events.emit(EV.POP, { text: label, sub: this.half === 2 ? 'SECOND HALF' : undefined, size: 'md' });
       sfx.whistle(1);
@@ -435,15 +447,16 @@ export class MatchScene extends Phaser.Scene {
 
   rubberBand() {
     if (!this.kids.rubber) return;
-    const diff = this.score[this.userTeam] - this.score[1 - this.userTeam];
-    const rb = Phaser.Math.Clamp(diff * 0.05, -0.14, 0.08);
-    const b = this.diffBase;
+    // keeps matches close: a team that runs away with it meets a harder opponent, a child who is behind gets more room
+    const diff = this.score[this.userTeam] - this.score[1 - this.userTeam], b = this.diffBase;
+    const up = Phaser.Math.Clamp(diff - 1, 0, 3), down = Phaser.Math.Clamp(-diff, 0, 3);
     this.diff = {
-      aiSpeed: b.aiSpeed * (1 + rb),
-      aiAcc: b.aiAcc + Math.max(0, -diff) * 0.3,
-      aiShoot: b.aiShoot * (diff < 0 ? 0.75 : diff >= 3 ? 1.15 : 1),
-      tackle: b.tackle * (diff < 0 ? 0.75 : 1),
-      gkDive: b.gkDive * (diff >= 3 ? 1.12 : diff < 0 ? 0.9 : 1),
+      aiSpeed: b.aiSpeed * (1 + up * 0.045 - down * 0.045),
+      aiAcc: Math.max(0.9, b.aiAcc - up * 0.12 + down * 0.3),
+      aiShoot: b.aiShoot * (1 + up * 0.12 - down * 0.15),
+      tackle: b.tackle * (1 + up * 0.3 - down * 0.15),
+      gkMiss: Phaser.Math.Clamp(b.gkMiss - up * 0.07 + down * 0.06, 0.06, 0.6),
+      gkDive: b.gkDive * (1 + up * 0.07 - down * 0.06),
     };
   }
 
@@ -451,6 +464,12 @@ export class MatchScene extends Phaser.Scene {
   update(_t, delta) {
     const raw = Math.min(delta / 1000, 0.034);
     this.controls.update(raw);
+    if (this.waiting) {
+      this.waitT += delta / 1000;
+      if (this.view3d) { this.view3d.update(raw); curtain.progress(this.view3d.progress); }
+      if (!(this.view3d && this.view3d.crowd && this.waitT > 1.6) && this.waitT < 15) return;
+      this.waiting = false; this.introDone = false; curtain.hide(); this.kickoff(HOME, 'KICK OFF');
+    }
     if (this.hitStop > 0) { this.hitStop -= raw; if (this.view3d) this.view3d.update(0); return; }
     if (this.timeScale < 1) this.timeScale = Math.min(1, this.timeScale + raw * 0.9);
     const dt = raw * this.timeScale;
@@ -458,7 +477,8 @@ export class MatchScene extends Phaser.Scene {
 
     switch (this.state) {
       case 'kickoff': if (this.stateT <= 0) this.state = 'play'; break;
-      case 'goal': if (this.stateT <= 0) this.kickoff(this.concededBy, 'KICK OFF'); break;
+      case 'goal': if (this.stateT <= 0) { if (this.goalTeam === this.userTeam && this.view3d && this.tape.length > 60) this.startReplay(); else this.kickoff(this.concededBy, 'KICK OFF'); } break;
+      case 'replay': this.playTape(raw); return;
       case 'halftime': if (this.stateT <= 0) { this.half = 2; this.kickoff(AWAY, 'KICK OFF'); } break;
       case 'play':
         this.clock += dt * this.clockScale;
@@ -473,7 +493,9 @@ export class MatchScene extends Phaser.Scene {
 
     if (this.ball.owner) this.dribble(dt);
     const hit = this.ball.update(dt);
-    if (hit === 'post' && this.state !== 'goal') { sfx.post(); this.pop('POST!'); this.cameras.main.shake(120, 0.004); sfx.cheer(0.35); if (this.lastShot && this.lastShot.t > 0) { this.lastShot = null; this.praise('SO CLOSE!', null); } }
+    if (hit === 'post' && this.state !== 'goal') { sfx.post(); this.cameras.main.shake(120, 0.004); this.postT = 0.35; }
+    // it may still go in off the post, so wait a moment before saying it was close
+    if (this.postT > 0 && (this.postT -= dt) <= 0 && live && this.state === 'play') { this.pop('POST!'); sfx.cheer(0.35); if (this.lastShot && this.lastShot.t > 0) { this.lastShot = null; this.praise('SO CLOSE!', null); } }
     if (live) this.checkBoundaries();
     if (this.state === 'goal') this.keepBallInNet();
     if (this.ball.fire) {
@@ -481,7 +503,9 @@ export class MatchScene extends Phaser.Scene {
       if (this.ball.speed < 260) this.ball.fire = false;
     }
 
+    if (live) this.bodies();
     for (const p of this.players) p.integrate(dt);
+    if (live || (this.state === 'goal' && this.tapeTail++ < 34)) this.record(dt);
     if (this.restartLock) {
       this.restartLock.t -= dt;
       if (this.restartLock.t <= 0 || (this.ball.owner && this.ball.owner.team === this.restartLock.team)) this.restartLock = null;
@@ -499,6 +523,53 @@ export class MatchScene extends Phaser.Scene {
     this.updateCamera(dt);
     this.emitHud(dt);
     if (this.view3d) this.view3d.update(dt);
+  }
+
+  // ─── Goal replay: the last seconds are kept on tape and shown again in slow motion from a new angle ───
+  record(dt) {
+    const b = this.ball, n = this.players.length, f = new Float32Array(n * 5 + 8);
+    this.players.forEach((p, i) => f.set([p.x, p.y, p.vx, p.vy, p.facing], i * 5));
+    f.set([b.x, b.y, b.z, b.vx, b.vy, b.owner ? this.players.indexOf(b.owner) : -1, b.fire ? 1 : 0, dt], n * 5);
+    this.tape.push({ f, acts: this.players.map(p => p.animSeq || 0), names: this.players.map(p => [p.anim, p.animDir]) });
+    if (this.tape.length > 240) this.tape.shift();
+  }
+
+  startReplay() {
+    this.state = 'replay'; this.repI = 0; this.repAcc = 0; this.repSeen = [...this.tape[0].acts]; this.repView = (this.repView || 0) + 1;
+    this.setControlled(null); this.ball.lastTouch = null;
+  }
+
+  playTape(raw) {
+    const n = this.players.length, b = this.ball, left = this.tape.length - this.repI;
+    const rate = left < 95 ? 0.42 : 0.85;                       // build-up at near full speed, the strike itself in slow motion
+    this.repAcc += raw * rate;
+    while (this.repI < this.tape.length && this.repAcc >= this.tape[this.repI].f[n * 5 + 7]) { this.repAcc -= this.tape[this.repI].f[n * 5 + 7] || 0.016; this.repI++; }
+    if (this.repI >= this.tape.length - 1) { this.skipReplay(); return; }
+    const A = this.tape[this.repI], B = this.tape[this.repI + 1], u = Phaser.Math.Clamp(this.repAcc / (A.f[n * 5 + 7] || 0.016), 0, 1), mix = (k) => A.f[k] + (B.f[k] - A.f[k]) * u;
+    this.players.forEach((p, i) => {
+      const o = i * 5; p.x = mix(o); p.y = mix(o + 1); p.vx = A.f[o + 2]; p.vy = A.f[o + 3]; p.facing = A.f[o + 4];
+      if (A.acts[i] !== this.repSeen[i]) { this.repSeen[i] = A.acts[i]; p.play(A.names[i][0], A.names[i][1]); }
+    });
+    const o = n * 5; b.x = mix(o); b.y = mix(o + 1); b.z = mix(o + 2); b.vx = A.f[o + 3]; b.vy = A.f[o + 4]; b.owner = A.f[o + 5] >= 0 ? this.players[A.f[o + 5]] : null; b.fire = !!A.f[o + 6];
+    this.aim3d.on = false; this.emitHud(raw);
+    if (this.view3d) this.view3d.update(raw * rate);
+  }
+
+  skipReplay() { if (this.state === 'replay') this.kickoff(this.concededBy, 'KICK OFF'); }
+
+  /** Players are solid: anyone overlapping is eased apart; the one on the ball is harder to move. */
+  bodies() {
+    const ps = this.players, R0 = 25, own = this.ball.owner;
+    for (let i = 0; i < ps.length; i++) for (let j = i + 1; j < ps.length; j++) {
+      const a = ps[i], b = ps[j], dx = b.x - a.x, dy = b.y - a.y;
+      if (dx > R0 || dx < -R0 || dy > R0 || dy < -R0) continue;
+      const d = Math.hypot(dx, dy) || 0.01; if (d >= R0) continue;
+      const push = (R0 - d) * 0.35, nx = dx / d, ny = dy / d;
+      const wa = a === own ? 0.25 : b === own ? 0.75 : 0.5;
+      a.x -= nx * push * wa; a.y -= ny * push * wa; b.x += nx * push * (1 - wa); b.y += ny * push * (1 - wa);
+      const rv = (b.vx - a.vx) * nx + (b.vy - a.vy) * ny;
+      if (rv < 0) { a.vx += rv * nx * wa * 0.6; a.vy += rv * ny * wa * 0.6; b.vx -= rv * nx * (1 - wa) * 0.6; b.vy -= rv * ny * (1 - wa) * 0.6; }
+    }
   }
 
   updateUser(dt) {
@@ -598,10 +669,13 @@ export class MatchScene extends Phaser.Scene {
       for (const p of this.players) {
         if (p.team === o.team || p.kickCooldown > 0 || locked(p.team)) continue;
         const lunging = p.controlled && this.dashT > 0;
-        if (dist(p, b) > radius(p) + (lunging ? 16 : 0)) continue;
-        const closing = ((b.x - p.x) * p.vx + (b.y - p.y) * p.vy) > 0 ? 1 : 0.45;
+        if (dist(p, b) > radius(p) + (lunging || p.commitT > 0 ? 18 : 0)) continue;
+        // from the front or side it is a tackle; chasing from behind rarely wins it. AI players must step in (commitT).
+        const od = dist(o, p) || 1, ahead = ((p.x - o.x) * Math.cos(o.facing) + (p.y - o.y) * Math.sin(o.facing)) / od;
+        const closing = lunging ? 1 : ahead > 0.35 ? 1 : ahead > -0.35 ? 0.7 : 0.22;
         const shield = o.controlled ? this.user.shield : 1;
-        const rate = TACKLE_RATE * (p.team !== this.userTeam ? this.diff.tackle : this.user.tackle) * (lunging ? 6 : 1);
+        const step = p.controlled ? 1 : p.commitT > 0 ? 3.2 : 0.35;
+        const rate = TACKLE_RATE * step * (p.team !== this.userTeam ? this.diff.tackle : p.controlled ? this.user.tackle : 0.5) * (lunging ? 6 : 1);
         if (Math.random() < rate * dt * closing * shield) {
           const byKid = p.controlled;
           this.takeBall(p);
@@ -622,6 +696,12 @@ export class MatchScene extends Phaser.Scene {
     }
     if (!best) return;
     const sp = b.speed;
+    if (best.isGK && sp > 520 && best.lastSaveT !== b.lastTouch) {
+      // a well-struck shot can beat the keeper; one roll per shot
+      best.lastSaveT = b.lastTouch;
+      const miss = best.team === this.userTeam ? 0.14 : this.diff.gkMiss * (sp > 800 ? 1.35 : 1);
+      if (Math.random() < miss) { best.kickCooldown = 0.4; if (!(best.diveT > 0)) { best.play('dive', Math.sign(b.y - best.y) || 1); best.diveT = 1.1; } return; }
+    }
     if (best.isGK) {
       const kidShot = this.lastShot && best.team !== this.userTeam;
       if (kidShot) { this.bump('shotsOn'); this.lastShot = null; }

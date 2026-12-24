@@ -41,9 +41,10 @@ export const CLOCK_SCALE = (45 * 60) / HALF_REAL_SECONDS;   // match-seconds per
 
 // ─── Difficulty (from GameState.data.difficulty) ────────────────────────────
 export const DIFFICULTY = {
-  rookie: { aiSpeed: 0.84, aiAcc: 1.9, aiShoot: 0.7, tackle: 0.8, gkDive: 460 },
-  pro:    { aiSpeed: 0.94, aiAcc: 1.45, aiShoot: 1.0, tackle: 1.0, gkDive: 540 },
-  legend: { aiSpeed: 1.02, aiAcc: 1.1, aiShoot: 1.2, tackle: 1.3, gkDive: 620 },
+  rookie: { aiSpeed: 0.84, aiAcc: 2.0, aiShoot: 0.5, tackle: 0.36, gkDive: 440, gkMiss: 0.42 },
+  junior: { aiSpeed: 0.88, aiAcc: 1.8, aiShoot: 0.58, tackle: 0.46, gkDive: 465, gkMiss: 0.34 },
+  pro:    { aiSpeed: 0.9, aiAcc: 1.75, aiShoot: 0.54, tackle: 0.52, gkDive: 485, gkMiss: 0.32 },
+  legend: { aiSpeed: 0.92, aiAcc: 1.65, aiShoot: 0.52, tackle: 0.56, gkDive: 505, gkMiss: 0.26 },
 };
 
 export const OPPONENTS = ['RIVALS FC', 'CITY YOUTH', 'UNITED U17', 'HARBOUR SC', 'NORTH STARS', 'ROYAL ACADEMY', 'DESERT HAWKS', 'COASTAL FC'];
@@ -53,9 +54,10 @@ export const OPPONENTS = ['RIVALS FC', 'CITY YOUTH', 'UNITED U17', 'HARBOUR SC',
 // shield: how hard it is to steal from the kid (lower = stickier)   control: extra first-touch radius
 // autoRun: jog toward the ball when no input   teammateBias: AI mates prefer passing to the kid
 export const KIDS = {
-  rookie: { walls: true,  powerups: true,  aimAssist: 1.0, shield: 0.45, control: 10, autoRun: true,  halfSeconds: 105, teammateBias: 1.3, rubber: true,  hints: true,  superOnFull: true },
-  pro:    { walls: true,  powerups: true,  aimAssist: 0.6, shield: 0.7,  control: 6,  autoRun: true,  halfSeconds: 150, teammateBias: 0.8, rubber: true,  hints: true,  superOnFull: true },
-  legend: { walls: false, powerups: false, aimAssist: 0.2, shield: 0.95, control: 0,  autoRun: false, halfSeconds: 180, teammateBias: 0.3, rubber: false, hints: false, superOnFull: false },
+  rookie: { walls: true,  powerups: true,  aimAssist: 1.0, shield: 0.36, control: 10, autoRun: true,  halfSeconds: 105, teammateBias: 1.3, rubber: true,  hints: true,  superOnFull: true },
+  junior: { walls: true,  powerups: true,  aimAssist: 0.8, shield: 0.42, control: 8,  autoRun: true,  halfSeconds: 120, teammateBias: 1.0, rubber: true,  hints: true,  superOnFull: true },
+  pro:    { walls: true,  powerups: true,  aimAssist: 0.6, shield: 0.5,  control: 6,  autoRun: true,  halfSeconds: 150, teammateBias: 0.8, rubber: true,  hints: true,  superOnFull: true },
+  legend: { walls: false, powerups: true, aimAssist: 0.4, shield: 0.55, control: 4,  autoRun: true, halfSeconds: 165, teammateBias: 0.6, rubber: true, hints: false, superOnFull: true },
 };
 
 // Match objectives (3 are picked per match)

@@ -23,6 +23,26 @@
     #game-container { width: 100%; height: 100%; position: relative; z-index: 1; }
     #view3d { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; display: none; }
     #game-container canvas { display: block; }
+    /* menus: the stadium photo and its shading fill the whole window, also beside the 16:9 board on wide phones */
+    body.menu { background: #050810 url(game/assets/stadium.jpg) center 45% / cover no-repeat; }
+    #shade { position: fixed; inset: 0; z-index: 0; display: none; pointer-events: none;
+      background: linear-gradient(180deg, rgba(5,8,16,.95), rgba(5,8,16,0) 27%), linear-gradient(0deg, rgba(5,8,16,.96), rgba(5,8,16,0) 21%), linear-gradient(90deg, rgba(5,8,16,.8), rgba(5,8,16,0) 30%); }
+    #shade.flat { background-color: rgba(5,8,16,.5); }
+    body.menu #shade { display: block; }
+    /* versus card while a match is prepared */
+    .cu { position: fixed; inset: 0; z-index: 5; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4vh; color: #fff;
+      font-family: 'Barlow Condensed', system-ui, sans-serif; background: linear-gradient(rgba(5,8,16,.72), rgba(5,8,16,.9)), #050810 url(game/assets/stadium.jpg) center / cover; transition: opacity .4s; }
+    .cu.out { opacity: 0; pointer-events: none; }
+    .cu-row { display: flex; align-items: center; justify-content: center; gap: 5vw; }
+    .cu-team { width: 26vw; display: flex; flex-direction: column; align-items: center; gap: 2vh; }
+    .cu-badge { width: 25vh; height: 25vh; border-radius: 50%; border: 1.3vh solid; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 14vh; line-height: 1;
+      text-shadow: 0 0 1vh #000, 0 .4vh .6vh #000; box-shadow: 0 1.6vh 4vh rgba(0,0,0,.6); }
+    .cu-name { font-weight: 800; font-size: 5.2vh; text-align: center; white-space: nowrap; }
+    .cu-vs { font-weight: 800; font-size: 11vh; color: #fde047; }
+    .cu-title { font-weight: 800; font-size: 14vh; color: #fde047; }
+    .cu-line { font-weight: 700; font-size: 3.6vh; letter-spacing: .08em; color: rgba(255,255,255,.85); }
+    .cu-bar { width: 38vw; height: 1.4vh; border-radius: 1vh; background: rgba(255,255,255,.16); overflow: hidden; }
+    .cu-fill { width: 100%; height: 100%; border-radius: 1vh; background: #facc15; transform: scaleX(0); transform-origin: left; transition: transform .25s linear; }
     /* phones held upright: the pitch needs landscape, so ask for a turn instead of showing a tiny strip */
     #rotate { display: none; position: fixed; inset: 0; z-index: 10; background: #050810; color: #fff;
       flex-direction: column; align-items: center; justify-content: center; gap: 28px; text-align: center;
@@ -40,6 +60,7 @@
 </head>
 <body>
   <canvas id="view3d"></canvas>
+  <div id="shade" class="flat"></div>
   <div id="game-container"></div>
   <div id="rotate"><div class="phone"></div><b>TURN YOUR PHONE SIDEWAYS</b><span>F17 PLAYS IN LANDSCAPE</span></div>
   <script type="importmap">{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js", "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/" } }</script>
